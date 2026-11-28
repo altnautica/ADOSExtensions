@@ -19,9 +19,13 @@
     "test:capture": "pnpm --filter ./extensions/capture/gcs test",
     "build:reconstruct": "pnpm --filter @altnautica/plugin-sdk build && pnpm --filter ./extensions/reconstruct/gcs build",
     "test:reconstruct": "pnpm --filter ./extensions/reconstruct/gcs test",
-    "test:mapping-ui": "pnpm --filter ./packages/mapping-ui test"
+    "test:mapping-ui": "pnpm --filter ./packages/mapping-ui test",
+    "test:plugin-sdk": "pnpm --filter @altnautica/plugin-sdk test",
+    "test:scripts": "node scripts/lint-manifest.mjs --self-test",
+    "test": "pnpm test:scripts && pnpm -r --filter './packages/*' --filter './extensions/*/gcs' test"
   },
   "devDependencies": {
+    "ajv": "^8.17.1",
     "yaml": "^2.9.0"
   },
   "engines": {

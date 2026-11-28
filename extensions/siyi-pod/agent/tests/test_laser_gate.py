@@ -14,15 +14,15 @@ async def _started(*, armed: bool):
     plugin = SiyiPodPlugin(transport_factory=_zt30_factory)
     await plugin.on_start(ctx)
     if armed:
-        ctx.config_kv.set("laser_enabled", True)
+        ctx.config.set("laser_enabled", True)
     await plugin.apply_config_once()
     return ctx, plugin
 
 
 async def test_disarmed_laser_does_not_fire_from_panel_or_skill():
     ctx, plugin = await _started(armed=False)
-    ctx.config_kv.set("laser_fire_nonce", 1)
-    ctx.config_kv.set("laser_fire", True)
+    ctx.config.set("laser_fire_nonce", 1)
+    ctx.config.set("laser_fire", True)
     await plugin.apply_config_once()
     assert plugin.state.laser_range_m is None
     assert plugin.state.laser_range_at is None
@@ -48,7 +48,7 @@ async def test_disarmed_laser_skill_is_published_disabled():
     assert "settings" in events["siyi.pod.laser"]["reason"]
     assert events["siyi.pod.state"]["laser_enabled"] is False
 
-    ctx.config_kv.set("laser_enabled", True)
+    ctx.config.set("laser_enabled", True)
     plugin._state_cfg = None  # force the next tick to re-read the config
     await plugin.apply_config_once()
     await plugin.poll_telemetry_once()

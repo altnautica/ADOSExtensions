@@ -8,7 +8,7 @@ license: "GPL-3.0-or-later"
 risk: low
 
 compatibility:
-  ados_version: ">=0.95.0"
+  ados_version: ">=0.124.0"
   gcs_version: ">=0.34.0"
 
 agent:
@@ -29,7 +29,6 @@ gcs:
   permissions:
     - id: ui.slot.flight-skill
     - id: ui.slot.node-detail-tab
-    - id: command.send
   contributes:
     # A flight Skill in the cockpit Skill Bar. v1 honors only a config-write
     # activation + an event-read state, so `active` is the per-node config key

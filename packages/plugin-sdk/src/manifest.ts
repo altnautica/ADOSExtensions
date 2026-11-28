@@ -1,23 +1,27 @@
 /**
- * Manifest `contributes` model types + helpers.
+ * Manifest types + the `contributes` model helpers.
  *
- * A plugin's `manifest.yaml` declares what it adds to the GCS through a
- * `gcs.contributes` block. The host parses that block into validated
- * contribution rows; this module mirrors the same shapes so plugin authors
- * get a typed, documented surface to build their manifest against without
- * depending on the GCS source tree. The authoritative parsers live in
- * `ADOSMissionControlGCS/src/lib/plugins/{parameters,contributions}/parse.ts` and
- * `.../parameters/schema.ts`; these declarations track them field-for-field.
- *
- * The two iframe-mounting kinds the host already supported — skills and the
- * panel/overlay/notification slots — are declared here too so the full
- * `contributes` surface lives in one place.
+ * The manifest shape itself (`PluginManifest`, `GcsContributes`, `McpTool`,
+ * ...) is generated from the agent's manifest JSON Schema into
+ * `manifest.generated.ts` (`scripts/gen-manifest.mjs`), so every key and enum
+ * here is the one the agent validates. The schema keeps several GCS
+ * contribution lists free-form because the GCS host parses them; this module
+ * types those entries after the host parsers
+ * (`ADOSMissionControlGCS/src/lib/plugins/{parameters,contributions}/parse.ts`
+ * and `.../parameters/schema.ts`), and `PluginContributes` overlays them on
+ * the generated block, so a key the schema does not have cannot be typed.
  *
  * Everything is plain serializable data: a manifest is YAML, so these types
  * describe the parsed-YAML object, not a runtime API. `contributesModel()` is
  * a tiny identity helper that gives an author editor autocomplete + a
  * compile-time check while authoring a manifest fixture or codegen.
  */
+
+import type { GcsContributes, McpTool, NodeSurface } from "./manifest.generated";
+import type { PluginSlotName } from "./slots.generated";
+
+export type * from "./manifest.generated";
+export { PLUGIN_SLOTS, type PluginSlotName } from "./slots.generated";
 
 /* ------------------------------------------------------------------ *
  * Parameters (gcs.contributes.parameters[])
@@ -116,13 +120,9 @@ export interface PluginParameterContribution {
  * Node-detail tabs (gcs.contributes.tabs[])
  * ------------------------------------------------------------------ */
 
-/** The node profiles a tab can be offered on.
- *
- * One vocabulary with the rest of the stack: the agent's
- * `agent.target_profiles`, the GCS `PluginTargetProfile`, and the Convex
- * `gcsContributes[].profile` validator all accept exactly these four.
- */
-export type NodeProfile = "drone" | "ground-station" | "workstation" | "compute" | "visor";
+/** The node profiles a tab can be offered on: the schema's profile enum, one
+ * vocabulary with `agent.target_profiles` and every node-surface list. */
+export type NodeProfile = NodeSurface["profile"][number];
 
 /**
  * One `gcs.contributes.tabs[]` entry: a detail tab the plugin mounts on a
@@ -265,31 +265,8 @@ export interface PluginSkillContribution {
   state: { via: "event"; topic: string };
 }
 
-/** The UI slots an iframe panel can mount into.
- *
- * Byte-identical to `PLUGIN_SLOTS` in the GCS host
- * (`src/lib/plugins/types.ts`), which is the registry that decides what can
- * actually mount. `connection.protocol` and `recording.processor` used to be
- * listed here and exist in no capability catalog and no host slot registry: a
- * panel declared in either parsed on both sides, showed an "unknown
- * capability" placeholder in the install dialog, and then never appeared, with
- * nothing anywhere the developer could see. `tests/slot-parity.test.ts` fails
- * the build if the two lists diverge again.
- */
-export type PluginSlotName =
-  | "fc.tab"
-  | "hardware.tab"
-  | "mission.template"
-  | "map.overlay"
-  | "video.overlay"
-  | "notification.channel"
-  | "settings.section"
-  | "node.detail.tab"
-  | "cockpit.panel"
-  | "cockpit.widget"
-  | "flight.skill"
-  | "node.agent.page"
-  | "node.surface";
+/** The safety class an MCP tool declares (the scope a caller needs). */
+export type SafetyClass = McpTool["safety_class"];
 
 /**
  * One iframe-slot contribution (a panel/overlay/notification channel). The
@@ -316,13 +293,10 @@ export interface PluginSlotContribution {
  * ------------------------------------------------------------------ */
 
 /**
- * The `gcs.contributes` block of a plugin manifest. Every field is optional;
- * a plugin contributes only the kinds it needs. Mirrors the union the host
- * parser consumes; both `missionTemplates`/`mission_templates` and
- * `mapOverlays`/`map_overlays` spellings are accepted by the host, the
- * camelCase form is canonical here.
+ * The hand-typed entries of the contribution lists the schema keeps
+ * free-form. Every key must exist in the generated `GcsContributes`.
  */
-export interface PluginContributes {
+interface TypedContributes {
   /** Flight skills for the cockpit Skill Bar. */
   skills?: PluginSkillContribution[];
   /** Iframe panels; each declares its own `slot`. */
@@ -340,10 +314,22 @@ export interface PluginContributes {
   /** Vision-model registrations with per-board variants. */
   models?: PluginModelContribution[];
   /** Planner mission templates. */
-  missionTemplates?: PluginMissionTemplateContribution[];
+  mission_templates?: PluginMissionTemplateContribution[];
   /** Map surface overlays. */
-  mapOverlays?: PluginMapOverlayContribution[];
+  map_overlays?: PluginMapOverlayContribution[];
 }
+
+/** Compile-time guard: a typed key the schema lacks fails to satisfy `never`. */
+type NoneOf<T extends never> = T;
+type _TypedKeysAreSchemaKeys = NoneOf<Exclude<keyof TypedContributes, keyof GcsContributes>>;
+
+/**
+ * The `gcs.contributes` block of a plugin manifest: the generated block with
+ * the free-form lists typed. Every field is optional; a plugin contributes
+ * only the kinds it needs. Keys are the manifest's snake_case spelling.
+ */
+export type PluginContributes = Omit<GcsContributes, keyof TypedContributes> &
+  TypedContributes;
 
 /**
  * Identity helper that types a `contributes` literal while authoring a

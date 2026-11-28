@@ -2,6 +2,25 @@
 
 All notable changes to `@altnautica/plugin-sdk`.
 
+## 2.0.0
+
+- The manifest types are generated from the agent's manifest JSON Schema
+  (`schema/plugin-manifest.schema.json`, shipped in the package) into
+  `manifest.generated.ts`. `PluginManifest`, `AgentBlock`,
+  `AgentContributes`, `GcsBlock`, `GcsContributes` and `McpTool` are
+  exported, and `NodeProfile` comes from the schema's profile enum.
+- Breaking: `PluginContributes` uses the manifest's snake_case keys,
+  `mission_templates` and `map_overlays` (the camelCase `missionTemplates`
+  and `mapOverlays` are gone; the agent's validator never accepted them).
+  Every other key comes from the schema too, so a key the agent refuses
+  no longer type-checks.
+- `PLUGIN_SLOTS` and `PluginSlotName` are generated from the agent's slot
+  list, the same list Mission Control's slot registry and the agent's
+  manifest validators use.
+- MCP tools are typed: `McpTool` carries `name`, `title`, `description`,
+  `inputSchema` and a `safety_class` (`SafetyClass`), whose one flight
+  spelling is `flight_action`.
+
 ## 1.6.0
 
 - `ctx.mount` names the contribution a frame was mounted as: `{ slot, panelId }`,

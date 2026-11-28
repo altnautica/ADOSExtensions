@@ -271,7 +271,7 @@ async def test_stop_follow_tool_disarms_only() -> None:
     # Call the handler directly (the host would route tool.invoke to it).
     result = await plugin._tool_stop_follow({})
     assert result == {"ok": True, "active": False}
-    assert await ctx.config_kv.get("active", None) is False
+    assert await ctx.config.get("active", None) is False
 
 
 @pytest.mark.asyncio

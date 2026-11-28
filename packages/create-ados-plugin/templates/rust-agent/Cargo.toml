@@ -1,0 +1,16 @@
+[workspace]
+members = ["agent"]
+resolver = "2"
+
+[workspace.dependencies]
+# The plugin SDK from your ADOSDroneAgent checkout: use the checkout whose
+# version matches the agent on your nodes (`ados version`).
+ados-sdk = { path = "__ADOS_AGENT__/crates/ados-sdk" }
+async-trait = "0.1"
+rmpv = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time"] }
+
+[profile.release]
+lto = true
+strip = true
+codegen-units = 1

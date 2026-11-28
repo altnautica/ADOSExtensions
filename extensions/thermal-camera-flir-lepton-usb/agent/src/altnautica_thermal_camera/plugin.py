@@ -147,7 +147,7 @@ class ThermalUsbPlugin:
     """
 
     plugin_id = "com.altnautica.thermal-flir-lepton-usb"
-    version = "1.4.4"
+    version = "1.4.5"
 
     def __init__(self, backend_factory: BackendFactory | None = None) -> None:
         self._backend_factory: BackendFactory | None = backend_factory
@@ -319,7 +319,7 @@ class ThermalUsbPlugin:
     # -- config -----------------------------------------------------------
 
     async def _cfg(self, key: str, default: Any) -> Any:
-        kv = self._ctx.config_kv
+        kv = self._ctx.config
         static = kv.static(key, default) if hasattr(kv, "static") else default
         return await kv.get(key, static)
 
@@ -539,7 +539,7 @@ class ThermalUsbPlugin:
         self._applied["palette"] = nxt
         self._requested["palette"] = nxt
         # Write the cycled palette back so the settings picker reflects it.
-        setter = getattr(self._ctx.config_kv, "set", None)
+        setter = getattr(self._ctx.config, "set", None)
         if setter is not None:
             try:
                 await setter("palette", nxt)
@@ -558,7 +558,7 @@ class ThermalUsbPlugin:
     async def _reset_key(self, key: str) -> None:
         """Clear a one-shot key so a re-press fires again (the Skill Bar writes
         the flag true each press with no nonce)."""
-        setter = getattr(self._ctx.config_kv, "set", None)
+        setter = getattr(self._ctx.config, "set", None)
         if setter is None:
             return
         try:

@@ -1,0 +1,13 @@
+{
+  "name": "hello-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "build": "cargo build --release -p hello-agent",
+    "test": "cargo test -p hello-agent",
+    "lint": "node __ADOS_EXTENSIONS__/scripts/lint-manifest.mjs manifest.yaml",
+    "archive": "bash scripts/pack-rust.sh . ${ADOS_RUST_TARGET:-aarch64-unknown-linux-musl}",
+    "sign": "ADOS_SIGNING_KEY_ID=${ADOS_SIGNING_KEY_ID:-__PLUGIN_SIGNER__} bash __ADOS_EXTENSIONS__/scripts/sign.sh dist/__PLUGIN_ID__-$npm_package_version.adosplug"
+  }
+}

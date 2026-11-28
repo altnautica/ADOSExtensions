@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.5
+
+- The agent half reads and writes its live per-node config through
+  `ctx.config`, the SDK's one name for the live config on both runtimes (the
+  static manifest dict is `ctx.static_config`). Needs agent 0.124.34 or later.
+- The `laser_range` and `geolocate_target` tools declare the safety class
+  `flight_action`, the manifest's one spelling of the flight class.
+
 ## 0.6.4
 
 - On each channel, the last report delivered again after an older one was

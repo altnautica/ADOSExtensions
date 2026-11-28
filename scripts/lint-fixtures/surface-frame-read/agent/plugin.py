@@ -5,8 +5,8 @@ async def run(ctx):
     port = serial.Serial("/dev/ttyS0")
     await ctx.mavlink.send(port)
     async for frame in ctx.vision.frames():
-        speed = await ctx.config_kv.get("speed", 1.0)
-        boost = await ctx.config_kv.get("boost", False)
-        await ctx.config_kv.set("last_frame", frame.ts)
-        seen = await ctx.config_kv.get("last_frame", None)
+        speed = await ctx.config.get("speed", 1.0)
+        boost = await ctx.config.get("boost", False)
+        await ctx.config.set("last_frame", frame.ts)
+        seen = await ctx.config.get("last_frame", None)
         del speed, boost, seen

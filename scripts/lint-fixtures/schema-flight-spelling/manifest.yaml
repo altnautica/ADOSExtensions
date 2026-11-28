@@ -1,0 +1,26 @@
+id: com.example.fx-ok
+name: Fixture
+version: "1.0.0"
+documentation_url: "https://docs.altnautica.com/guide/page#a-section"
+compatibility:
+  ados_version: ">=0.124.0"
+
+agent:
+  entrypoint: plugin.py
+  permissions:
+    - id: mavlink.write
+    - id: vision.frame.read
+    - id: hardware.uart
+  contributes:
+    tools:
+      - name: fire
+        safety_class: flight
+
+gcs:
+  entrypoint: "gcs/fx.mjs"
+  permissions:
+    - id: telemetry.subscribe.status
+  contributes:
+    skills:
+      - id: boost
+        activation: { via: config, config_key: boost }

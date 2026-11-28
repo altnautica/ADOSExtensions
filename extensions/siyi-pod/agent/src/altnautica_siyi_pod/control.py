@@ -317,7 +317,7 @@ class ControlMixin:
         # Keep the state-key cache in step with the plugin's own writes.
         if self._state_cfg is not None and key in _CACHED_KEYS:
             self._state_cfg[key] = value
-        setter = getattr(self._ctx.config_kv, "set", None)
+        setter = getattr(self._ctx.config, "set", None)
         if setter is None:
             return
         try:

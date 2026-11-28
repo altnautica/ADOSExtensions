@@ -2,6 +2,8 @@ id: com.example.fx-ok
 name: Fixture
 version: "1.0.0"
 documentation_url: "https://docs.altnautica.com/guide/page#a-section"
+compatibility:
+  ados_version: ">=0.124.0"
 
 agent:
   entrypoint: plugin.py

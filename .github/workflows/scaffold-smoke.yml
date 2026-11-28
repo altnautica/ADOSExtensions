@@ -1,0 +1,105 @@
+name: scaffold-smoke
+
+# Scaffold every create-ados-plugin template outside the repo, then install,
+# test, build, lint, pack and sign it (with a throwaway key generated here),
+# exactly as a developer working from a clone would.
+
+on:
+  pull_request:
+    paths:
+      - "packages/create-ados-plugin/**"
+      - "packages/plugin-sdk/**"
+      - "scripts/**"
+      - ".github/workflows/scaffold-smoke.yml"
+  push:
+    branches: [main]
+    paths:
+      - "packages/create-ados-plugin/**"
+      - "packages/plugin-sdk/**"
+      - "scripts/**"
+      - ".github/workflows/scaffold-smoke.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  scaffold:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        template: [gcs-only, agent-only, hybrid, rust-agent]
+    env:
+      PLUGIN_DIR: ${{ github.workspace }}/../smoke-${{ matrix.template }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ADOSExtensions
+      - name: Check out the agent at the pinned revision
+        run: |
+          git clone https://github.com/altnautica/ADOSDroneAgent.git ADOSDroneAgent
+          git -C ADOSDroneAgent checkout "$(cat ADOSExtensions/ADOS_AGENT_REV)"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+        if: matrix.template == 'rust-agent'
+
+      - name: Install the workspace and build the SDK
+        working-directory: ADOSExtensions
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @altnautica/plugin-sdk build
+
+      - name: Install the agent checkout (Python templates)
+        if: matrix.template == 'agent-only' || matrix.template == 'hybrid'
+        working-directory: ADOSDroneAgent
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -e . pytest pytest-asyncio
+          echo "ADOS_CLI=$PWD/.venv/bin/ados" >> "$GITHUB_ENV"
+
+      - name: Scaffold
+        run: |
+          node ADOSExtensions/packages/create-ados-plugin/bin/cli.mjs "$PLUGIN_DIR" \
+            --half ${{ matrix.template }} --id com.example.smoke --author "Smoke" --signer smoke-2026-A
+
+      - name: Install
+        if: matrix.template == 'gcs-only' || matrix.template == 'hybrid'
+        working-directory: ${{ env.PLUGIN_DIR }}
+        run: pnpm install
+
+      - name: Test
+        working-directory: ${{ env.PLUGIN_DIR }}
+        run: pnpm test
+
+      - name: Build
+        if: matrix.template != 'agent-only'
+        working-directory: ${{ env.PLUGIN_DIR }}
+        run: pnpm build
+
+      - name: Lint the manifest
+        working-directory: ${{ env.PLUGIN_DIR }}
+        run: pnpm lint
+
+      - name: Pack
+        working-directory: ${{ env.PLUGIN_DIR }}
+        env:
+          ADOS_RUST_TARGET: x86_64-unknown-linux-gnu
+        run: pnpm archive
+
+      - name: Sign with a throwaway key
+        working-directory: ${{ env.PLUGIN_DIR }}
+        run: |
+          pip install cryptography
+          key="$RUNNER_TEMP/smoke.priv.pem"
+          python -c "from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey as K; from cryptography.hazmat.primitives import serialization as s; open('$key','wb').write(K.generate().private_bytes(s.Encoding.PEM, s.PrivateFormat.PKCS8, s.NoEncryption()))"
+          ADOS_SIGNING_KEY="$key" pnpm sign
+          test -f dist/com.example.smoke-0.1.0.signed.adosplug

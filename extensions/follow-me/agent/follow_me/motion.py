@@ -198,7 +198,7 @@ class Nudges:
         so the surfaces' sliders follow the sticks."""
         if not self.dirty or (now - self.last_write_s) < NUDGE_WRITE_PERIOD_S:
             return
-        setter = getattr(ctx.config_kv, "set", None)
+        setter = getattr(ctx.config, "set", None)
         if setter is None:
             return
         self.last_write_s = now

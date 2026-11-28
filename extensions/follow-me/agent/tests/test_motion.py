@@ -96,7 +96,7 @@ async def test_lease_acquire_goals_at_20_hz_then_revoke_switches_off(
     ctx.events.subscriptions[LEASE_REVOKED_TOPIC]({"lease_id": 7, "reason": "takeover"})
     sent = len(ctx.flight.setpoints)
     await _tick(plugin, clock)
-    assert ctx.config_kv._values["active"] is False
+    assert ctx.config._values["active"] is False
     stopped = [p for (t, p) in ctx.events.published if t == FOLLOW_STOPPED_TOPIC]
     assert stopped == [{"reason": "takeover"}]
     assert len(ctx.flight.setpoints) == sent, "nothing is sent after a revoke"
@@ -234,13 +234,13 @@ async def test_sticks_nudge_live_and_write_back_at_most_once_a_second(
     plugin._active_camera = "uvc-0"
     clock = _install_clock(monkeypatch)
     writes: list[tuple[str, Any]] = []
-    real_set = ctx.config_kv.set
+    real_set = ctx.config.set
 
     async def spy(key: str, value: Any, scope: str = "drone") -> dict:
         writes.append((key, value))
         return await real_set(key, value, scope)
 
-    monkeypatch.setattr(ctx.config_kv, "set", spy)
+    monkeypatch.setattr(ctx.config, "set", spy)
     await _tick(plugin, clock)
     for _ in range(40):
         plugin._on_sticks({"lease_id": 7, "axes": [-1.0, 0.0, 0.0, 0.0]})

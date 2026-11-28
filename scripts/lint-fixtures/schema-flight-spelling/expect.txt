@@ -1,0 +1,1 @@
+manifest schema: /agent/contributes/tools/0/safety_class

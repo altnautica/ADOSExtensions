@@ -121,7 +121,7 @@ async def test_resume_after_the_prediction_expired_searches_around_the_last_esti
     await _step(plugin, clock, 60.0)
     assert _state_events(ctx)[-1]["phase"] == PHASE_AWAIT_OPERATOR
     assert plugin._filter.predicted(clock.now) is None
-    await ctx.config_kv.set("operator_resume_seq", 1)
+    await ctx.config.set("operator_resume_seq", 1)
     await _step(plugin, clock, 1.1)
     st = _state_events(ctx)[-1]
     # Nothing left to extrapolate, so it asks for a vantage at once.
@@ -230,7 +230,7 @@ async def test_a_revoke_mid_search_ends_the_recovery_and_stops(monkeypatch: Any)
     await _step(plugin, clock, 0.05)
     assert plugin._recovery is None
     assert _events(ctx, FOLLOW_STOPPED_TOPIC) == [{"reason": "takeover"}]
-    assert await ctx.config_kv.get("active") is False
+    assert await ctx.config.get("active") is False
     assert _state_events(ctx)[-1]["phase"] == "idle"
 
 
@@ -285,7 +285,7 @@ async def test_switching_to_strict_mid_search_waits_for_the_operator(monkeypatch
     plugin = _plugin(ctx)
     clock = _install_clock(monkeypatch)
     await _lose(plugin, clock)
-    await ctx.config_kv.set("reacquire_mode", "strict")
+    await ctx.config.set("reacquire_mode", "strict")
     await _step(plugin, clock, 1.1)
     st = _state_events(ctx)[-1]
     assert st["phase"] == PHASE_AWAIT_OPERATOR and st["hold_reason"] == "awaiting-operator"

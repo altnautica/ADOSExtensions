@@ -186,7 +186,7 @@ async def test_switching_off_releases_the_lease_and_sends_nothing_more(
     await _follow_one(plugin, clock)
     sent = len(ctx.flight.setpoints)
 
-    await ctx.config_kv.set("active", False)
+    await ctx.config.set("active", False)
     for _ in range(8):
         clock.advance(0.05)
         _fresh(plugin)
@@ -206,12 +206,12 @@ async def _stop_then_reactivate(
     if stop == "revoke":
         plugin._on_lease_revoked({"lease_id": 7, "reason": "takeover"})
     else:
-        await ctx.config_kv.set("active", False)
+        await ctx.config.set("active", False)
     clock.advance(0.05)
     _fresh(plugin)
     await plugin._tick()
-    assert ctx.config_kv._values["active"] is False
-    await ctx.config_kv.set("active", True)
+    assert ctx.config._values["active"] is False
+    await ctx.config.set("active", True)
     clock.advance(0.05)
     sent = len(ctx.flight.setpoints)
     await _follow_one(plugin, clock)

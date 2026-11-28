@@ -354,10 +354,10 @@ async def test_arming_turns_predictive_search_back_on(monkeypatch: Any) -> None:
     _install_clock(monkeypatch)
     plugin._on_heartbeat(_heartbeat(base_mode=0x01, custom_mode=4, autopilot=3))
     await asyncio.sleep(0)
-    assert await ctx.config_kv.get("predictive_search") is False
+    assert await ctx.config.get("predictive_search") is False
     plugin._on_heartbeat(_heartbeat(base_mode=0x81, custom_mode=4, autopilot=3))
     await asyncio.sleep(0)
-    assert await ctx.config_kv.get("predictive_search") is True
+    assert await ctx.config.get("predictive_search") is True
 
 
 @pytest.mark.asyncio
@@ -368,7 +368,7 @@ async def test_resume_restarts_the_search_with_a_fresh_budget(monkeypatch: Any) 
     await _lose(plugin, clock)
     await _step(plugin, clock, 5.1)
     assert _state_events(ctx)[-1]["phase"] == PHASE_AWAIT_OPERATOR
-    await ctx.config_kv.set("operator_resume_seq", 1)
+    await ctx.config.set("operator_resume_seq", 1)
     await _step(plugin, clock, 1.1)
     st = _state_events(ctx)[-1]
     assert st["phase"] == PHASE_PREDICTING and st["reacquire_remaining_s"] > 4.0

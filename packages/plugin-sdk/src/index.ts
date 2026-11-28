@@ -81,6 +81,14 @@ export {
   type SkillArmRequirement,
   type PluginSlotContribution,
   type PluginSlotName,
+  PLUGIN_SLOTS,
+  type SafetyClass,
+  type PluginManifest,
+  type AgentBlock,
+  type AgentContributes,
+  type GcsBlock,
+  type GcsContributes,
+  type McpTool,
 } from "./manifest";
 
 export {

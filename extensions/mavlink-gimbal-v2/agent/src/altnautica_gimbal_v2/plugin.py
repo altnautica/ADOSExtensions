@@ -238,8 +238,8 @@ class GimbalV2Plugin(GimbalControlMixin, GimbalToolsMixin):
     async def _cfg(self, key: str, default: Any) -> Any:
         """Live per-drone config value, falling back to the manifest
         static config, then to ``default``."""
-        static = self._ctx.config_kv.static(key, default)
-        return await self._ctx.config_kv.get(key, static)
+        static = self._ctx.config.static(key, default)
+        return await self._ctx.config.get(key, static)
 
     async def _cfg_bounded(
         self,

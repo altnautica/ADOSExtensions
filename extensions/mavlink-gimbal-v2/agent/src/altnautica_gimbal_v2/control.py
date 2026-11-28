@@ -79,7 +79,7 @@ class GimbalControlMixin:
         """Re-read the persistent state keys and publish a rate-mode change."""
         for key in _STATE_KEYS:
             try:
-                value = await ctx.config_kv.get(key, None)
+                value = await ctx.config.get(key, None)
             except Exception:  # noqa: BLE001
                 log.debug("gimbal config refresh failed: %s", key, exc_info=True)
                 continue
@@ -118,7 +118,7 @@ class GimbalControlMixin:
             await self._refresh_state(ctx)
         for key in _ACTION_KEYS:
             try:
-                fired = bool(await ctx.config_kv.get(key, False))
+                fired = bool(await ctx.config.get(key, False))
             except Exception:  # noqa: BLE001
                 fired = False
             if not fired:
@@ -131,7 +131,7 @@ class GimbalControlMixin:
         """Execute the Gimbal tab's point / ROI commands once each and reset
         them. A value that is not the documented shape is dropped (reset) with
         a warning rather than sent."""
-        point = await ctx.config_kv.get(_POINT_KEY, None)
+        point = await ctx.config.get(_POINT_KEY, None)
         if isinstance(point, dict):
             pitch, yaw = point.get("pitch_deg"), point.get("yaw_deg")
             if finite_numbers(pitch, yaw):
@@ -139,7 +139,7 @@ class GimbalControlMixin:
             else:
                 log.warning("gimbal point command is malformed: %r", point)
             await self._reset_key(_POINT_KEY)
-        roi = await ctx.config_kv.get(_ROI_KEY, None)
+        roi = await ctx.config.get(_ROI_KEY, None)
         if isinstance(roi, dict):
             lat, lon, alt = roi.get("lat_deg"), roi.get("lon_deg"), roi.get("alt_m")
             driver, session = self._driver, self._session
@@ -151,7 +151,7 @@ class GimbalControlMixin:
                 except Exception as exc:  # noqa: BLE001
                     log.warning("gimbal ROI lock failed: %s", exc)
             await self._reset_key(_ROI_KEY)
-        if bool(await ctx.config_kv.get(_ROI_CLEAR_KEY, False)):
+        if bool(await ctx.config.get(_ROI_CLEAR_KEY, False)):
             driver, session = self._driver, self._session
             if driver is not None and session is not None:
                 try:
@@ -170,7 +170,7 @@ class GimbalControlMixin:
         """Reset a one-shot action key so a re-press fires again. The Skill Bar
         writes the flag true each press with no nonce, so the agent clears it
         after firing."""
-        setter = getattr(self._ctx.config_kv, "set", None)
+        setter = getattr(self._ctx.config, "set", None)
         if setter is None:
             return
         try:

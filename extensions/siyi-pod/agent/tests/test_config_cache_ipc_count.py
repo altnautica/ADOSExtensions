@@ -44,7 +44,7 @@ class _Host:
 
 class _Ctx:
     def __init__(self) -> None:
-        self.config_kv = _CountingConfigKV()
+        self.config = _CountingConfigKV()
         self.mavlink = _Host()
         self.telemetry = _Host()
         self.events = _Host()
@@ -66,9 +66,9 @@ async def test_state_keys_refresh_at_most_once_a_second(monkeypatch):
 
     per_tick: list[list[str]] = []
     for _ in range(5):  # one tick every 0.25 s
-        ctx.config_kv.gets.clear()
+        ctx.config.gets.clear()
         await plugin.apply_config_once()
-        per_tick.append(list(ctx.config_kv.gets))
+        per_tick.append(list(ctx.config.gets))
         now[0] += 0.25
 
     # The first tick reads the full key set.
@@ -92,7 +92,7 @@ async def test_a_state_change_is_applied_on_the_next_refresh(monkeypatch):
     plugin._control_task.cancel()
 
     await plugin.apply_config_once()
-    await ctx.config_kv.set("zoom", 6.0)
+    await ctx.config.set("zoom", 6.0)
     now[0] += 0.25
     await plugin.apply_config_once()
     assert transport.zoom == 1.0  # served from cache inside the window

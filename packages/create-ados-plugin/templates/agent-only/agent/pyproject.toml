@@ -1,13 +1,21 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# The agent half runs inside the node's plugin host, which provides `ados.sdk`;
+# `ados plugin test .` runs these tests with the agent checkout's interpreter.
 [project]
 name = "hello-agent-plugin"
 version = "0.1.0"
 description = "Skeleton agent-only ADOS plugin."
-license = { text = "GPL-3.0-or-later" }
+authors = [{ name = "__PLUGIN_AUTHOR__" }]
+license = "GPL-3.0-or-later"
 requires-python = ">=3.11"
-dependencies = [
-  "msgpack>=1.0",
-]
+dependencies = []
 
-[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+[tool.hatch.build.targets.wheel]
+include = ["plugin.py"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

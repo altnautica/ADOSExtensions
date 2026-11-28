@@ -20,7 +20,7 @@ let rootEl: HTMLElement | null = null;
 
 definePlugin({
   id: "com.altnautica.mavlink-gimbal-v2",
-  version: "1.5.4",
+  version: "1.5.5",
   locale: enLocale,
   async mount(ctx) {
     injectStyles(panelCss);

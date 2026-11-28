@@ -25,15 +25,15 @@ class CountingConfigKv(FakeConfigKv):
 @pytest.mark.asyncio
 async def test_tick_reads_one_shot_keys_and_refreshes_state_at_1hz() -> None:
     ctx = FakeCtx(live={"aim": False})
-    ctx.config_kv = CountingConfigKv(live={"aim": False})
+    ctx.config = CountingConfigKv(live={"aim": False})
     plugin = GimbalV2Plugin()
     await plugin.on_start(ctx)
     try:
         per_tick = []
         for i in range(6):  # 5 Hz ticks over 1.2 s
-            ctx.config_kv.gets.clear()
+            ctx.config.gets.clear()
             await plugin.poll_control_once(now=1000.0 + i * 0.2)
-            per_tick.append(list(ctx.config_kv.gets))
+            per_tick.append(list(ctx.config.gets))
 
         assert per_tick[0] == ["aim", "rate_mode", *ONE_SHOT]
         assert per_tick[1:5] == [ONE_SHOT] * 4
@@ -45,20 +45,20 @@ async def test_tick_reads_one_shot_keys_and_refreshes_state_at_1hz() -> None:
 @pytest.mark.asyncio
 async def test_detection_batch_reads_no_config_and_aim_follows_refresh() -> None:
     ctx = FakeCtx(live={"aim": False})
-    ctx.config_kv = CountingConfigKv(live={"aim": False})
+    ctx.config = CountingConfigKv(live={"aim": False})
     plugin = GimbalV2Plugin()
     await plugin.on_start(ctx)
     try:
         await _settle()
         ctx.mavlink.sent.clear()
-        ctx.config_kv.gets.clear()
+        ctx.config.gets.clear()
         await ctx.vision.callback(_locked_batch("locked", track_id=7))
         await _settle()
-        assert ctx.config_kv.gets == []
+        assert ctx.config.gets == []
         assert ctx.mavlink.sent == []
 
         # The operator arms aim; the next state refresh picks it up.
-        await ctx.config_kv.set("aim", True)
+        await ctx.config.set("aim", True)
         await plugin.poll_control_once(now=5000.0)
         ctx.mavlink.sent.clear()
         await ctx.vision.callback(_locked_batch("locked", track_id=7))

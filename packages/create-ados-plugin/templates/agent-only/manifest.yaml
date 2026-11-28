@@ -1,4 +1,4 @@
-schema_version: 1
+schema_version: 2
 id: __PLUGIN_ID__
 name: "Hello Agent Plugin"
 version: "0.1.0"
@@ -8,11 +8,13 @@ license: "GPL-3.0-or-later"
 risk: low
 
 compatibility:
-  ados_version: ">=0.10.0"
+  ados_version: ">=0.124.0"
 
 agent:
-  entrypoint: "agent/plugin.py"
+  runtime: python
+  entrypoint: "plugin:HelloPlugin"
   isolation: subprocess
+  per_drone_config: true
   permissions:
     - id: event.publish
   resources:

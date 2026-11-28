@@ -13,15 +13,21 @@ GCS half pairs with:
   detection model, plus ``coco-person`` once the manifest's ``models`` block
   is enabled.
 
-The plugin host injects a context object with ``config_kv`` (per-node config
-reads), ``events`` (the host event bus), and ``log`` (structured logging).
-See the SDK reference at ``docs.altnautica.com/developers/sdk-python``.
+The plugin host calls the hooks with an :class:`ados.sdk.PluginContext`:
+``ctx.config`` (live per-node config), ``ctx.events`` (the host event bus)
+and ``ctx.log`` (structured logging). See the SDK reference at
+``docs.altnautica.com/developers/sdk-python``.
 """
 
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    # The host imports the SDK into the plugin's process; at type-check time it
+    # comes from your ADOSDroneAgent checkout.
+    from ados.sdk import PluginContext
 
 PLUGIN_ID = "__PLUGIN_ID__"
 
@@ -39,26 +45,25 @@ class HelloPlugin:
     """Lifecycle hooks the plugin host calls."""
 
     def __init__(self) -> None:
-        self._ctx: Any = None
         self._task: asyncio.Task[None] | None = None
         self._ticks = 0
 
-    async def on_start(self, ctx: Any) -> None:
-        self._ctx = ctx
+    async def on_start(self, ctx: PluginContext) -> None:
         ctx.log.info("hello_plugin_started")
-        self._task = asyncio.create_task(self._loop())
+        self._task = asyncio.create_task(self._loop(ctx))
 
-    async def on_stop(self, ctx: Any) -> None:
+    async def on_stop(self, ctx: PluginContext) -> None:
         if self._task is not None:
             self._task.cancel()
             self._task = None
         ctx.log.info("hello_plugin_stopped")
 
-    async def _read_config(self) -> dict[str, Any]:
+    async def _read_config(self, ctx: PluginContext) -> dict[str, Any]:
         """Read the per-node config the GCS native settings write."""
+
         async def pick(key: str, default: Any) -> Any:
             try:
-                value = await self._ctx.config_kv.get(key, None)
+                value = await ctx.config.get(key, None)
             except Exception:  # noqa: BLE001 - config read is best-effort
                 value = None
             return default if value is None else value
@@ -69,17 +74,17 @@ class HelloPlugin:
             "greeting": str(await pick("greeting", _DEFAULT_GREETING)),
         }
 
-    async def _loop(self) -> None:
+    async def _loop(self, ctx: PluginContext) -> None:
         period = 1.0 / _DEFAULT_RATE_HZ
         while True:
             # One failed cycle (a config read or publish error) is logged and
             # retried next tick; it never ends the loop. Cancellation still
             # propagates because CancelledError is not an Exception.
             try:
-                cfg = await self._read_config()
+                cfg = await self._read_config(ctx)
                 if cfg["active"]:
                     self._ticks += 1
-                await self._ctx.events.publish(
+                await ctx.events.publish(
                     STATE_TOPIC,
                     {
                         "active": cfg["active"],
@@ -89,7 +94,7 @@ class HelloPlugin:
                 )
                 period = 1.0 / max(cfg["rate_hz"], 1.0)
             except Exception as exc:  # noqa: BLE001 - keep the loop alive
-                self._ctx.log.warning("hello_loop_cycle_failed", error=str(exc))
+                ctx.log.warning("hello_loop_cycle_failed", error=str(exc))
             await asyncio.sleep(period)
 
 

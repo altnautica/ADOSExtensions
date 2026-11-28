@@ -604,7 +604,7 @@ class FollowLoopMixin:
         reason = self._revoked_reason
         self._revoked_reason = None
         self._ctx.log.info("follow_me_lease_revoked", reason=reason)
-        setter = getattr(self._ctx.config_kv, "set", None)
+        setter = getattr(self._ctx.config, "set", None)
         if setter is not None:
             await setter("active", False)
         if self._cfg is not None:

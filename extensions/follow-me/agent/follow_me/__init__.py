@@ -429,7 +429,7 @@ class FollowMePlugin(FcStateMixin, ReadbackMixin, RecoveryMixin, SubjectMixin, F
         ctx = self._ctx
         if ctx is None:
             return {"ok": False, "reason": "not running"}
-        setter = getattr(ctx.config_kv, "set", None)
+        setter = getattr(ctx.config, "set", None)
         if setter is None:
             return {"ok": False, "reason": "no config seam"}
         await setter("active", False)
@@ -467,10 +467,10 @@ class FollowMePlugin(FcStateMixin, ReadbackMixin, RecoveryMixin, SubjectMixin, F
     async def _read_config(self) -> FollowConfig:
         live: dict[str, object] = {}
         for key in _CONFIG_KEYS:
-            value = await self._ctx.config_kv.get(key, None)
+            value = await self._ctx.config.get(key, None)
             if value is not None:
                 live[key] = value
-        static = dict(getattr(self._ctx, "config", {}) or {})
+        static = dict(getattr(self._ctx, "static_config", {}) or {})
         cfg = FollowConfig.resolve(live, static)
         # Stick nudges fly at once; the config catches up on the write-back.
         self._nudges.settle(cfg)
@@ -484,7 +484,7 @@ class FollowMePlugin(FcStateMixin, ReadbackMixin, RecoveryMixin, SubjectMixin, F
             self._cfg = await self._read_config()
             self._cfg_read_at = now
         else:
-            active = await self._ctx.config_kv.get("active", None)
+            active = await self._ctx.config.get("active", None)
             if active is not None:
                 self._cfg = replace(self._cfg, active=bool(active))
             # A stick nudge reaches the next goal, not the next config read.

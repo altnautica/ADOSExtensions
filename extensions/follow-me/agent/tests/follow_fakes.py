@@ -151,8 +151,8 @@ class _Ctx:
         config: dict[str, Any] | None = None,
         designate_result: dict[str, Any] | None = None,
     ) -> None:
-        self.config = dict(config or {})
-        self.config_kv = _ConfigKv(dict(config or {}))
+        self.static_config = dict(config or {})
+        self.config = _ConfigKv(dict(config or {}))
         self.events = _Events()
         self.mavlink = _MAVLink()
         self.flight = _Flight()

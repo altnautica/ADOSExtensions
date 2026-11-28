@@ -474,7 +474,7 @@ class FcStateMixin:
     def _on_armed(self) -> None:
         """Every arm turns predictive search back on, so a search switched
         off for one flight never carries into the next unnoticed."""
-        setter = getattr(getattr(self._ctx, "config_kv", None), "set", None)
+        setter = getattr(getattr(self._ctx, "config", None), "set", None)
         if setter is None:
             return
         try:

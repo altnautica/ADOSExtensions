@@ -1,8 +1,8 @@
 {
   "name": "create-ados-plugin",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "license": "GPL-3.0-or-later",
-  "description": "Scaffold a new ADOS plugin: gcs-only, agent-only, or hybrid.",
+  "description": "Scaffold a new ADOS plugin from an ADOSExtensions checkout: gcs-only, agent-only, hybrid, or rust-agent.",
   "type": "module",
   "bin": {
     "create-ados-plugin": "./bin/cli.mjs"

@@ -414,7 +414,7 @@ async def test_a_resume_still_never_adopts_an_abandoned_designate(monkeypatch: A
     ctx.vision._designate_result = {"designated": False}
     await _step(plugin, clock, 4.8)
     assert _state_events(ctx)[-1]["phase"] == PHASE_AWAIT_OPERATOR
-    await ctx.config_kv.set("operator_resume_seq", 1)
+    await ctx.config.set("operator_resume_seq", 1)
     await _step(plugin, clock, 1.1)
     await _step(plugin, clock, 5.2)
     assert _state_events(ctx)[-1]["phase"] == PHASE_AWAIT_OPERATOR
@@ -441,7 +441,7 @@ async def test_a_resume_does_not_match_a_batch_seen_before_it(monkeypatch: Any) 
     assert len(ctx.vision.designate_calls) == 1
     await _step(plugin, clock, 4.8)
     assert _state_events(ctx)[-1]["phase"] == PHASE_AWAIT_OPERATOR
-    await ctx.config_kv.set("operator_resume_seq", 1)
+    await ctx.config.set("operator_resume_seq", 1)
     await _step(plugin, clock, 1.1)
     assert _state_events(ctx)[-1]["phase"] == PHASE_PREDICTING
     # The sighting from before the wait is seconds old: never matched again.
@@ -458,7 +458,7 @@ async def test_gap_counts_from_the_loss_after_a_resume(monkeypatch: Any) -> None
     clock = _install_clock(monkeypatch)
     await _lose(plugin, clock)
     await _step(plugin, clock, 5.1)
-    await ctx.config_kv.set("operator_resume_seq", 1)
+    await ctx.config.set("operator_resume_seq", 1)
     await _step(plugin, clock, 1.1)
     assert _state_events(ctx)[-1]["phase"] == PHASE_PREDICTING
     clock.advance(0.1)
@@ -480,8 +480,8 @@ async def test_an_arm_seen_first_after_a_restart_does_not_reset_the_search(
     # The plugin starts while the vehicle is already flying.
     plugin._on_heartbeat(_heartbeat(base_mode=0x81, custom_mode=4, autopilot=3))
     await asyncio.sleep(0)
-    assert await ctx.config_kv.get("predictive_search") is False
+    assert await ctx.config.get("predictive_search") is False
     plugin._on_heartbeat(_heartbeat(base_mode=0x01, custom_mode=4, autopilot=3))
     plugin._on_heartbeat(_heartbeat(base_mode=0x81, custom_mode=4, autopilot=3))
     await asyncio.sleep(0)
-    assert await ctx.config_kv.get("predictive_search") is True
+    assert await ctx.config.get("predictive_search") is True

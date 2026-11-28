@@ -1,4 +1,4 @@
-schema_version: 1
+schema_version: 2
 id: __PLUGIN_ID__
 name: "Hello Plugin"
 version: "0.1.0"
@@ -8,8 +8,8 @@ license: "GPL-3.0-or-later"
 risk: low
 
 compatibility:
-  ados_version: ">=0.10.0"
-  gcs_version: ">=0.5.0"
+  ados_version: ">=0.124.0"
+  gcs_version: ">=0.34.0"
 
 gcs:
   entrypoint: "gcs/plugin.bundle.js"

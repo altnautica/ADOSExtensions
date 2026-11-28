@@ -54,6 +54,7 @@ jobs:
 
   legs:
     runs-on: ubuntu-24.04
+    timeout-minutes: 180
     outputs:
       matrix: ${{ steps.legs.outputs.matrix }}
     steps:
@@ -82,6 +83,7 @@ jobs:
     needs: [checks, legs]
     name: Binaries (${{ matrix.arch_os }})
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
     strategy:
       fail-fast: true
       matrix: ${{ fromJSON(needs.legs.outputs.matrix) }}
@@ -259,6 +261,7 @@ jobs:
   release:
     needs: [legs, binaries]
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
     permissions:
       contents: write
     env:

@@ -297,8 +297,8 @@ class SiyiPodPlugin(ControlMixin, VideoMixin, ToolsMixin):
 
     # -- config -----------------------------------------------------------
     async def _cfg(self, key: str, default: Any) -> Any:
-        static = self._ctx.config_kv.static(key, default)
-        return await self._ctx.config_kv.get(key, static)
+        static = self._ctx.config.static(key, default)
+        return await self._ctx.config.get(key, static)
 
     def _capabilities_dict(self) -> dict[str, object]:
         p = self._pod.profile if self._pod is not None else None

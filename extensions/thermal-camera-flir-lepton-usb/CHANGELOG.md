@@ -2,6 +2,12 @@
 
 All notable changes to the Thermal Camera FLIR Lepton USB UVC extension.
 
+## 1.4.5
+
+- The agent half reads and writes its live per-node config through
+  `ctx.config`, the SDK's one name for the live config on both runtimes (the
+  static manifest dict is `ctx.static_config`). Needs agent 0.124.34 or later.
+
 ## 1.4.4
 
 - In the thermal overlay, the last report delivered again after an older one

@@ -64,7 +64,7 @@ class _Events:
 
 class _Ctx:
     def __init__(self) -> None:
-        self.config_kv = _ConfigKV()
+        self.config = _ConfigKV()
         self.telemetry = _Telemetry()
         self.events = _Events()
 
@@ -339,7 +339,7 @@ def test_stream_failed_reconnects_when_the_device_returns(monkeypatch):
             and len(_channel(ctx, "camera.thermal.frame")) > n_frames,
             "the stream to reopen and deliver",
         )
-        await ctx.config_kv.set("palette", "rainbow")
+        await ctx.config.set("palette", "rainbow")
         await _until(
             lambda: _channel(ctx, "thermal")[-1]["palette"] == "rainbow",
             "the palette to apply after the reopen",
@@ -410,9 +410,9 @@ def test_palette_is_reported_only_after_the_camera_accepts_it(monkeypatch):
 
     async def _run() -> None:
         await plugin.on_start(ctx)
-        await ctx.config_kv.set("palette", "grayscale")
+        await ctx.config.set("palette", "grayscale")
         await plugin.apply_config_once()
-        await ctx.config_kv.set("palette_cycle", True)
+        await ctx.config.set("palette_cycle", True)
         await plugin.apply_config_once()
         await plugin.on_stop(ctx)
 
@@ -421,4 +421,4 @@ def test_palette_is_reported_only_after_the_camera_accepts_it(monkeypatch):
     palettes = [s["palette"] for s in _channel(ctx, "thermal")]
     assert palettes and set(palettes) == {"ironbow"}, palettes
     # The cycle did not write a palette the camera refused back to settings.
-    assert ctx.config_kv._d.get("palette") == "grayscale"
+    assert ctx.config._d.get("palette") == "grayscale"

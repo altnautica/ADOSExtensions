@@ -24,6 +24,7 @@ on:
 jobs:
   route:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       ext: ${{ steps.route.outputs.ext }}
     steps:
@@ -42,6 +43,7 @@ jobs:
   build-and-release:
     needs: [route, checks]
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     permissions:
       contents: write
     env:

@@ -44,6 +44,7 @@ env:
 jobs:
   plan:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       exts: ${{ steps.list.outputs.exts }}
     steps:
@@ -68,6 +69,7 @@ jobs:
     needs: plan
     name: ${{ matrix.ext }}
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -160,3 +162,50 @@ jobs:
       - name: Rust tests
         if: matrix.ext == 'navigation'
         run: cargo test -p navigation
+
+  # The SDK's *.generated.ts mirrors come from the agent's codegen, pinned by
+  # sha256 in the agent's ext-mirror.sha256. The agent's CI compares them only
+  # on an agent push, so a hand edit here would merge green. Checked against
+  # the same pinned agent revision as the jobs above.
+  agent-mirror:
+    name: Generated mirrors match the agent's codegen
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ADOSExtensions
+
+      - name: Check out the agent at the pinned revision
+        env:
+          REV_VAR: ${{ vars.ADOS_AGENT_REV }}
+        run: |
+          set -euo pipefail
+          rev="${REV_VAR:-$(cat ADOSExtensions/ADOS_AGENT_REV)}"
+          git clone --filter=blob:none "${ADOS_AGENT_REPO}" ADOSDroneAgent
+          git -C ADOSDroneAgent checkout --quiet "${rev}"
+          echo "agent revision ${rev}"
+
+      - name: Compare the mirrored files with the agent's manifest
+        run: |
+          set -uo pipefail
+          MANIFEST=ADOSDroneAgent/crates/ados-capabilities-codegen/ext-mirror.sha256
+          # This tree's hash rows only: GNU sha256sum -c treats the comment
+          # lines as malformed. The paths are relative to the parent of both
+          # checkouts.
+          grep -E '^[0-9a-f]{64}  ADOSExtensions/' "${MANIFEST}" > mirror-rows.sha256 || true
+          rows="$(grep -c . mirror-rows.sha256 || true)"
+          if [ "${rows:-0}" -lt 1 ]; then
+            echo "FAIL: no ADOSExtensions hash rows parsed from ${MANIFEST}; this job stopped measuring anything."
+            exit 1
+          fi
+          echo "checking ${rows} mirrored file(s)"
+          if ! sha256sum -c mirror-rows.sha256; then
+            echo
+            echo "FAIL: a generated file differs from what the agent's codegen produces."
+            echo "  Never edit these by hand: regenerate in the agent repo"
+            echo "  (cargo run -p ados-capabilities-codegen), commit the output here,"
+            echo "  and move ADOS_AGENT_REV to the agent revision that produced it."
+            exit 1
+          fi
+          echo "PASS: every mirrored generated file matches"

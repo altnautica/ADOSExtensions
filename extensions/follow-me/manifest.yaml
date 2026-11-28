@@ -1,7 +1,7 @@
 schema_version: 3
 id: com.altnautica.follow-me
 name: "ADOS Follow-Me"
-version: "0.7.1"
+version: "0.7.2"
 description: "Lock onto an operator-designated subject and follow it at a distance and an angle (behind, side or lead) or orbit it, flown by the agent's pilot with obstacle avoidance. A flight Skill in the cockpit skill picker, a click-a-target Follow action, and a per-drone settings tab."
 description_long: |
   Click a subject in the live video and the drone follows it at a set
@@ -80,8 +80,9 @@ compatibility:
   # recovery phases and the waiting prompt from 0.115.0; the pilot shapes and
   # flies a goal's complete velocity (vel_mode command) from 0.118.0; the
   # plugin host lets it subscribe to plugin.navigation.state from 0.122.0;
-  # ADOS time (ados.sdk.clock) from 0.124.0.
-  ados_version: ">=0.124.0"
+  # ADOS time (ados.sdk.clock) from 0.124.0; the live config as ctx.config
+  # from 0.124.34.
+  ados_version: ">=0.124.34"
   gcs_version: ">=0.56.0"
   supported_boards: ["cm4", "cm5", "rock-5c-lite", "rk3588s2", "rk3576", "rpi5", "cubie-a7s", "cubie-a7z"]
 

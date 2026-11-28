@@ -6,6 +6,12 @@ uses independent semantic versioning per extension.
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-11-28
+
+### Changed
+
+- The agent half reads and writes its live per-node config through `ctx.config`, the SDK's one name for the live config on both runtimes (the static manifest dict is `ctx.static_config`). Needs agent 0.124.34 or later.
+
 ## [0.7.1] - 2026-11-22
 
 ### Added

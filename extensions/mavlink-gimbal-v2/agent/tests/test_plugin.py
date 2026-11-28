@@ -102,7 +102,7 @@ class FakeCtx:
     def __init__(self, live=None, static=None, with_tools=False) -> None:
         self.mavlink = FakeMavlink()
         self.vision = FakeVision()
-        self.config_kv = FakeConfigKv(live=live, static=static)
+        self.config = FakeConfigKv(live=live, static=static)
         self.events = FakeEvents()
         self.telemetry = FakeTelemetry()
         if with_tools:
@@ -257,7 +257,7 @@ async def test_recenter_action_centres_and_resets_the_key() -> None:
         assert msg.command == MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW
         assert msg.param1 == 0.0 and msg.param2 == 0.0
         # The one-shot key is cleared so a re-press fires again.
-        assert await ctx.config_kv.get("recenter", False) is False
+        assert await ctx.config.get("recenter", False) is False
     finally:
         await plugin.on_stop(ctx)
 
@@ -279,7 +279,7 @@ async def test_nadir_action_points_straight_down() -> None:
         # Nadir points to the driver's lower pitch limit (straight down).
         assert msg.param1 == plugin._nadir_pitch
         assert msg.param1 <= -90.0 or msg.param1 < 0.0
-        assert await ctx.config_kv.get("nadir", False) is False
+        assert await ctx.config.get("nadir", False) is False
     finally:
         await plugin.on_stop(ctx)
 
@@ -424,8 +424,8 @@ async def test_panel_point_and_roi_commands_run_once() -> None:
 
         commands = [_decode(frame).command for frame, _ in ctx.mavlink.sent]
         assert commands == [MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW, MAV_CMD_DO_SET_ROI_LOCATION]
-        assert await ctx.config_kv.get("point", None) is False
-        assert await ctx.config_kv.get("roi", None) is False
+        assert await ctx.config.get("point", None) is False
+        assert await ctx.config.get("roi", None) is False
 
         ctx.mavlink.sent.clear()
         await plugin.poll_control_once()

@@ -2,6 +2,8 @@
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+# The agent half runs inside the node's plugin host, which provides `ados.sdk`;
+# `ados plugin test .` runs these tests with the agent checkout's interpreter.
 [project]
 name = "hello-agent-plugin"
 version = "0.1.0"
@@ -13,12 +15,6 @@ dependencies = []
 
 [project.entry-points."ados.plugins"]
 "__PLUGIN_ID__" = "plugin:HelloPlugin"
-
-[project.optional-dependencies]
-dev = [
-  "pytest>=8.0",
-  "pytest-asyncio>=0.23",
-]
 
 [tool.hatch.build.targets.wheel]
 include = ["plugin.py"]

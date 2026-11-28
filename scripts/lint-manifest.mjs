@@ -35,17 +35,17 @@
  *   6. a `documentation_url` on the docs site whose page does not exist in a
  *      sibling Documentation checkout (anchors are not checked). Skipped with
  *      a note when no checkout is present; ADOS_DOCS_ROOT overrides the path.
- *   7. an agent config read (`config_kv.get("k")`, `config_kv.static("k")`,
- *      Rust `config.get("k")`) of a key that is in neither config-schema.json,
- *      a manifest `config_key:` nor an agent write of that key.
+ *   7. an agent config read (`config.get("k")`, `config.static("k")`, Python
+ *      or Rust) of a key that is in neither config-schema.json, a manifest
+ *      `config_key:` nor an agent write of that key.
+ *   8. a manifest that does not validate against the manifest JSON Schema
+ *      (packages/plugin-sdk/schema/plugin-manifest.schema.json, the agent's
+ *      schema), in its canonical form: objects for permissions and services,
+ *      hyphenated profile names, typed MCP tools and host slot names.
  *
  * `--self-test` runs every case under scripts/lint-fixtures/: each case is
  * the `base/` extension overlaid with the case's own files, and its
  * `expect.txt` is either `OK` or one expected FAIL substring per line.
- *
- * No YAML dependency: the manifest subset that matters here is flat enough to
- * scan line-wise, and adding a parser dependency to a lint script that runs
- * from five package directories is not worth it.
  */
 
 import {
@@ -61,9 +61,39 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import Ajv2020 from "ajv/dist/2020.js";
+import YAML from "yaml";
+
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CATALOG_PATH = join(REPO_ROOT, "packages", "plugin-sdk", "src", "capabilities.generated.ts");
+const SCHEMA_PATH = join(REPO_ROOT, "packages", "plugin-sdk", "schema", "plugin-manifest.schema.json");
 const DOCS_HOST = "https://docs.altnautica.com/";
+
+let schemaValidator = null;
+
+/** Schema errors for a parsed manifest, one line each (empty when valid). */
+export function schemaErrors(manifest) {
+  if (!schemaValidator) {
+    const ajv = new Ajv2020({ allErrors: true, strict: false });
+    schemaValidator = ajv.compile(JSON.parse(readFileSync(SCHEMA_PATH, "utf8")));
+  }
+  if (schemaValidator(manifest)) return [];
+  return schemaValidator.errors
+    .filter((e) => e.keyword !== "anyOf" && !(e.keyword === "type" && e.params.type === "null"))
+    .map((e) => `${e.instancePath || "/"} ${e.message}`);
+}
+
+/** Every `config_key` value anywhere in a parsed manifest. */
+function configKeys(value, out = new Set()) {
+  if (Array.isArray(value)) value.forEach((v) => configKeys(v, out));
+  else if (value && typeof value === "object") {
+    for (const [k, v] of Object.entries(value)) {
+      if (k === "config_key" && typeof v === "string") out.add(v);
+      else configKeys(v, out);
+    }
+  }
+  return out;
+}
 
 /** Capability ids from the generated SDK catalog (the `CAPABILITY_IDS` array). */
 export function loadCatalog(path = CATALOG_PATH) {
@@ -85,10 +115,10 @@ export function siblingDeclaredCapabilities(extDir) {
   for (const name of readdirSync(root)) {
     const path = join(root, name, "manifest.yaml");
     if (join(root, name) === extDir || !existsSync(path)) continue;
-    const text = readFileSync(path, "utf8");
-    const block = text.match(/\n {2}declared_capabilities:\n((?: {4}.*\n)+)/);
-    if (!block) continue;
-    for (const m of block[1].matchAll(/^ {4}- id: (plugin\.[\w.-]+)$/gm)) out.add(m[1]);
+    const declared = YAML.parse(readFileSync(path, "utf8"))?.agent?.declared_capabilities;
+    for (const c of Array.isArray(declared) ? declared : []) {
+      if (typeof c?.id === "string" && c.id.startsWith("plugin.")) out.add(c.id);
+    }
   }
   return out;
 }
@@ -182,8 +212,17 @@ export function lintManifest(manifestPath, { catalog, docsRoot }) {
   const fail = (msg) => failures.push(msg);
 
   const extDir = dirname(manifestPath);
-  const manifest = readFileSync(manifestPath, "utf8").replace(/\r\n/g, "\n");
-  const lines = manifest.split("\n");
+  let doc;
+  try {
+    doc = YAML.parse(readFileSync(manifestPath, "utf8"));
+  } catch (err) {
+    fail(`FAIL manifest.yaml is not valid YAML: ${err.message}`);
+    return { failures, notes };
+  }
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
+    fail("FAIL manifest.yaml must be a mapping");
+    return { failures, notes };
+  }
 
   const gcsSrc = readAll(sources(join(extDir, "gcs", "src"), [".ts", ".tsx"]));
   const agentFiles = sources(join(extDir, "agent"), [".py", ".rs"]).filter(
@@ -193,34 +232,23 @@ export function lintManifest(manifestPath, { catalog, docsRoot }) {
   const rsSrc = readAll(agentFiles.filter((f) => f.endsWith(".rs")));
   const agentFlat = `${pySrc}\n${rsSrc}`.replace(/\s+/g, " ");
 
-  /** The `id:` values inside a named top-level block's `permissions:` list. */
+  /** The permission ids a half requests (`- id: x` entries or bare strings). */
   function permissionsOf(block) {
-    const start = lines.findIndex((l) => l === `${block}:`);
-    if (start < 0) return [];
-    const out = [];
-    let inPerms = false;
-    for (let i = start + 1; i < lines.length; i += 1) {
-      const l = lines[i];
-      if (/^[A-Za-z]/.test(l)) break;
-      if (/^\s{2}permissions:\s*$/.test(l)) {
-        inPerms = true;
-        continue;
-      }
-      if (inPerms) {
-        const m = l.match(/^\s{4}-\s*id:\s*(\S+)/);
-        if (m) {
-          out.push(m[1]);
-          continue;
-        }
-        if (l.trim() !== "" && !l.trimStart().startsWith("#")) inPerms = false;
-      }
-    }
-    return out;
+    const perms = doc[block]?.permissions;
+    return (Array.isArray(perms) ? perms : [])
+      .map((p) => (typeof p === "string" ? p : p?.id))
+      .filter((id) => typeof id === "string");
   }
 
   function manifestScalar(key) {
-    const m = manifest.match(new RegExp(`^${key}:\\s*"?([^"\\n]*)"?`, "m"));
-    return m ? m[1].trim() : null;
+    const v = doc[key];
+    return v === undefined || v === null ? null : String(v).trim();
+  }
+
+  // -- 8: the manifest against the agent's JSON Schema ----------------------
+
+  for (const e of schemaErrors(doc)) {
+    fail(`FAIL manifest schema: ${e}`);
   }
 
   // -- 1 + 2: permissions against call sites -------------------------------
@@ -284,21 +312,37 @@ export function lintManifest(manifestPath, { catalog, docsRoot }) {
 
   // -- 3: declared slots against implementations ---------------------------
 
-  const slots = lines
-    .map((l) => l.match(/^\s*slot:\s*(\S+)/))
-    .filter(Boolean)
-    .map((m) => m[1]);
+  const contributes = doc.gcs?.contributes ?? {};
+  const slots = Object.values(contributes)
+    .filter(Array.isArray)
+    .flat()
+    .map((entry) => entry?.slot)
+    .filter((slot) => typeof slot === "string");
+  // A bundle that routes on the mount's panel id (`ctx.mount.panelId`, or an
+  // inline module's `host.plugin.panelId`) renders each contribution by id.
+  const routesByPanel = /panelId/.test(gcsSrc);
+  const panelIdsIn = (slot) =>
+    Object.values(contributes)
+      .filter(Array.isArray)
+      .flat()
+      .filter((entry) => entry?.slot === slot)
+      .map((entry) => entry?.id);
   const branchesOnOverlay =
-    gcsSrc.includes("ctx.videoOverlay.onProps") || gcsSrc.includes("video.overlay.props");
+    gcsSrc.includes("ctx.videoOverlay.onProps") ||
+    gcsSrc.includes("video.overlay.props") ||
+    routesByPanel;
   if (slots.length > 1 && gcsSrc && !branchesOnOverlay) {
     fail(
       `FAIL the manifest contributes ${slots.length} slots (${slots.join(", ")}) ` +
         `but the bundle never discriminates between them (no ` +
-        `ctx.videoOverlay.onProps branch) — one of those slots ` +
-        `renders the wrong surface`,
+        `ctx.videoOverlay.onProps branch and no panelId routing) — one of those ` +
+        `slots renders the wrong surface`,
     );
   }
-  if (slots.includes("map.overlay") && !/map[-.]overlay/.test(gcsSrc)) {
+  const mapOverlayImplemented =
+    /map[-.]overlay/.test(gcsSrc) ||
+    (routesByPanel && panelIdsIn("map.overlay").every((id) => gcsSrc.includes(`"${id}"`)));
+  if (slots.includes("map.overlay") && !mapOverlayImplemented) {
     fail("FAIL the manifest contributes a map.overlay panel with no implementation in gcs/src");
   }
 
@@ -380,11 +424,11 @@ export function lintManifest(manifestPath, { catalog, docsRoot }) {
     const allowed = new Set(
       Object.keys(JSON.parse(readFileSync(schemaPath, "utf8")).properties ?? {}),
     );
-    for (const m of manifest.matchAll(/config_key:\s*"?([\w.-]+)"?/g)) allowed.add(m[1]);
-    const writes = /(?:config_kv\s*\.\s*set|config\s*\.\s*set|config_set)\(\s*["']([^"']+)["']/g;
+    for (const key of configKeys(doc)) allowed.add(key);
+    const writes = /(?:config\s*\.\s*set|config_set)\(\s*["']([^"']+)["']/g;
     for (const m of `${pySrc}\n${rsSrc}`.matchAll(writes)) allowed.add(m[1]);
     const reads = [
-      ...pySrc.matchAll(/config_kv\s*\.\s*(?:get|static)\(\s*["']([^"']+)["']/g),
+      ...pySrc.matchAll(/ctx\s*\.\s*config\s*\.\s*(?:get|static)\(\s*["']([^"']+)["']/g),
       ...rsSrc.matchAll(/config\s*\.\s*get\(\s*"([^"]+)"/g),
     ].map((m) => m[1]);
     for (const key of new Set(reads)) {

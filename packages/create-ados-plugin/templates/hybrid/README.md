@@ -28,16 +28,17 @@ across `manifest.yaml`, `gcs/src/plugin.ts`, and `agent/plugin.py`.
 
 ## Develop
 
+The GCS half links the SDK from your ADOSExtensions checkout. The agent
+half programs against `ados.sdk` (`PluginContext`, `PluginTestHarness`)
+from your ADOSDroneAgent checkout: install it once (`pip install -e .` in
+its virtual environment) so `ados` is on your PATH, or point `ADOS_CLI`
+at it (`ADOS_CLI=/path/to/ADOSDroneAgent/.venv/bin/ados`).
+
 ```sh
 pnpm install
-pnpm test          # GCS vitest + agent pytest
+pnpm test          # GCS vitest, then `ados plugin test .` (agent/tests)
 pnpm build         # produces gcs/plugin.bundle.js
-```
-
-The agent tests run under `uv`; install the dev extras first:
-
-```sh
-cd agent && uv run --extra dev pytest
+pnpm lint          # checks manifest.yaml against the schema and the code
 ```
 
 ## Communication between halves
@@ -50,5 +51,10 @@ matching permissions. See
 
 ## Pack and sign
 
-Use `scripts/pack.sh` and `scripts/sign.sh` from
-`altnautica/ADOSExtensions` to produce a signed `.adosplug`.
+```sh
+pnpm archive       # dist/<id>-<version>.adosplug
+ADOS_SIGNING_KEY=/path/outside/the/repo/<signer>.priv.pem pnpm sign
+```
+
+Install the signed archive on a node whose `/etc/ados/plugin-keys/` holds
+your public key, or from Mission Control once that node is paired.

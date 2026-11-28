@@ -106,7 +106,7 @@ class _Tools:
 
 class _Ctx:
     def __init__(self, *, with_video: bool = False, with_tools: bool = False) -> None:
-        self.config_kv = _ConfigKV()
+        self.config = _ConfigKV()
         self.mavlink = _Mavlink()
         self.vision = _Vision()
         self.telemetry = _Telemetry()
@@ -192,10 +192,10 @@ async def test_control_applies_state_and_fires_nonces_once():
     await plugin.on_start(ctx)
     transport = plugin._session._transport  # the MockTransport
 
-    ctx.config_kv.set("zoom", 5.0)
-    ctx.config_kv.set("palette", 3)
-    ctx.config_kv.set("gimbal_mode", "lock")
-    ctx.config_kv.set("photo_nonce", 1)
+    ctx.config.set("zoom", 5.0)
+    ctx.config.set("palette", 3)
+    ctx.config.set("gimbal_mode", "lock")
+    ctx.config.set("photo_nonce", 1)
     await plugin.apply_config_once()
     assert transport.zoom == 5.0
     assert transport.palette == 3
@@ -205,7 +205,7 @@ async def test_control_applies_state_and_fires_nonces_once():
     # A nonce fires exactly once until it increases again.
     await plugin.apply_config_once()
     assert transport.photos_taken == 1
-    ctx.config_kv.set("photo_nonce", 2)
+    ctx.config.set("photo_nonce", 2)
     await plugin.apply_config_once()
     assert transport.photos_taken == 2
 
@@ -220,8 +220,8 @@ async def test_laser_fire_publishes_a_geolocated_target():
     plugin._on_global_position(_global_position(12.9716, 77.5946, 50.0))
     plugin._on_attitude(_attitude(yaw=0.0))
 
-    ctx.config_kv.set("laser_enabled", True)
-    ctx.config_kv.set("laser_fire_nonce", 1)
+    ctx.config.set("laser_enabled", True)
+    ctx.config.set("laser_fire_nonce", 1)
     await plugin.apply_config_once()
 
     topics = [t for t, _ in ctx.events.published]
@@ -262,9 +262,9 @@ async def test_a2_mini_unsupported_controls_are_ignored_not_raised():
     assert plugin.pod.profile.model == "A2 mini"
     # Zoom, thermal, and laser are absent on the A2 mini; the control loop must
     # skip them without raising.
-    ctx.config_kv.set("zoom", 5.0)
-    ctx.config_kv.set("palette", 2)
-    ctx.config_kv.set("laser_fire_nonce", 1)
+    ctx.config.set("zoom", 5.0)
+    ctx.config.set("palette", 2)
+    ctx.config.set("laser_fire_nonce", 1)
     await plugin.apply_config_once()  # must not raise
     await plugin.on_stop(ctx)
 
@@ -275,18 +275,18 @@ async def test_skill_photo_center_and_nadir():
     await plugin.on_start(ctx)
     transport = plugin._session._transport
 
-    ctx.config_kv.set("photo", True)
+    ctx.config.set("photo", True)
     await plugin.apply_config_once()
     assert transport.photos_taken == 1
     # The one-shot key is cleared so a re-press fires again.
-    assert await ctx.config_kv.get("photo") is False
+    assert await ctx.config.get("photo") is False
 
     # Nadir points straight down (the model's lower pitch limit); center then
     # returns the gimbal to zero.
-    ctx.config_kv.set("nadir", True)
+    ctx.config.set("nadir", True)
     await plugin.apply_config_once()
     assert transport.pitch_deg == plugin.pod.profile.pitch_min_deg
-    ctx.config_kv.set("center", True)
+    ctx.config.set("center", True)
     await plugin.apply_config_once()
     assert transport.pitch_deg == 0.0
     await plugin.on_stop(ctx)
@@ -300,19 +300,19 @@ async def test_skill_zoom_step_and_palette_cycle():
 
     # Zoom in steps the absolute zoom up and writes it back so the picker
     # reflects it; zoom out steps it back, clamped at 1.0.
-    ctx.config_kv.set("zoom_in", True)
+    ctx.config.set("zoom_in", True)
     await plugin.apply_config_once()
     assert transport.zoom == 2.0
-    assert await ctx.config_kv.get("zoom") == 2.0
-    ctx.config_kv.set("zoom_out", True)
+    assert await ctx.config.get("zoom") == 2.0
+    ctx.config.set("zoom_out", True)
     await plugin.apply_config_once()
     assert transport.zoom == 1.0
 
     # Cycle palette advances the thermal palette and writes it back.
-    ctx.config_kv.set("palette_cycle", True)
+    ctx.config.set("palette_cycle", True)
     await plugin.apply_config_once()
     assert transport.palette == 1
-    assert await ctx.config_kv.get("palette") == 1
+    assert await ctx.config.get("palette") == 1
     await plugin.on_stop(ctx)
 
 
@@ -323,8 +323,8 @@ async def test_skill_laser_fire_measures_range():
     plugin._on_global_position(_global_position(12.9716, 77.5946, 50.0))
     plugin._on_attitude(_attitude(yaw=0.0))
 
-    ctx.config_kv.set("laser_enabled", True)
-    ctx.config_kv.set("laser_fire", True)
+    ctx.config.set("laser_enabled", True)
+    ctx.config.set("laser_fire", True)
     await plugin.apply_config_once()
     assert plugin.state.laser_range_m == 42.0
     assert plugin._last_laser_target is not None
@@ -341,7 +341,7 @@ async def test_a2_mini_skills_are_safe_noops():
     # Zoom / thermal / laser are absent on the A2 mini; the Skills must be safe
     # no-ops, not raises.
     for key in ("zoom_in", "palette_cycle", "laser_fire"):
-        ctx.config_kv.set(key, True)
+        ctx.config.set(key, True)
     await plugin.apply_config_once()
     assert transport.zoom == 1.0  # zoom-in was a no-op
     await plugin.on_stop(ctx)
@@ -359,7 +359,7 @@ async def test_skill_record_toggles_recording_via_the_pod(monkeypatch):
     transport = plugin._session._transport
     assert transport.recording is False
 
-    ctx.config_kv.set("recording", True)
+    ctx.config.set("recording", True)
     await plugin.apply_config_once()
     assert transport.recording is True
     assert plugin.state.recording is True
@@ -370,7 +370,7 @@ async def test_skill_record_toggles_recording_via_the_pod(monkeypatch):
     assert plugin.state.recording is True
 
     # The declarative keys are re-read on the next 1 Hz refresh.
-    ctx.config_kv.set("recording", False)
+    ctx.config.set("recording", False)
     now[0] += 1.0
     await plugin.apply_config_once()
     assert transport.recording is False
@@ -407,7 +407,7 @@ async def test_zt30_publishes_enabled_skill_states():
     ctx = _Ctx()
     plugin = SiyiPodPlugin(transport_factory=_zt30_factory)
     await plugin.on_start(ctx)
-    ctx.config_kv.set("laser_enabled", True)
+    ctx.config.set("laser_enabled", True)
     await plugin.apply_config_once()
     await plugin.poll_telemetry_once()
     events = dict(ctx.events.published)
@@ -455,7 +455,7 @@ async def test_mcp_tools_registered_and_callable():
     assert transport.photos_taken == 1
     assert transport.recording is True
 
-    ctx.config_kv.set("laser_enabled", True)
+    ctx.config.set("laser_enabled", True)
     # laser_range returns the measured range.
     lr = await ctx.tools.handlers["laser_range"]({})
     assert lr == {"ok": True, "range_m": 42.0}
@@ -482,16 +482,16 @@ async def test_unidentified_pod_is_never_commanded():
     await plugin.on_start(ctx)
     assert plugin.pod.negotiated is False
 
-    ctx.config_kv.set("zoom", 5.0)
-    ctx.config_kv.set("gimbal_mode", "lock")
-    ctx.config_kv.set("palette", 3)
-    ctx.config_kv.set("thermal_gain", True)
-    ctx.config_kv.set("recording", True)
-    ctx.config_kv.set("photo_nonce", 7)
-    ctx.config_kv.set("laser_fire_nonce", 4)
-    ctx.config_kv.set("center", True)
-    ctx.config_kv.set("nadir", True)
-    ctx.config_kv.set("zoom_in", True)
+    ctx.config.set("zoom", 5.0)
+    ctx.config.set("gimbal_mode", "lock")
+    ctx.config.set("palette", 3)
+    ctx.config.set("thermal_gain", True)
+    ctx.config.set("recording", True)
+    ctx.config.set("photo_nonce", 7)
+    ctx.config.set("laser_fire_nonce", 4)
+    ctx.config.set("center", True)
+    ctx.config.set("nadir", True)
+    ctx.config.set("zoom_in", True)
 
     await plugin.apply_config_once()
 
@@ -516,7 +516,7 @@ async def test_stale_nonce_does_not_refire_when_the_pod_comes_online():
     plugin = SiyiPodPlugin(
         transport_factory=lambda _cfg: transport, session_timeout_s=0.02
     )
-    ctx.config_kv.set("photo_nonce", 9)
+    ctx.config.set("photo_nonce", 9)
     await plugin.on_start(ctx)
     assert plugin.pod.negotiated is False
 
@@ -526,7 +526,7 @@ async def test_stale_nonce_does_not_refire_when_the_pod_comes_online():
     assert transport.photos_taken == 0
 
     # A genuinely new press does fire.
-    ctx.config_kv.set("photo_nonce", 10)
+    ctx.config.set("photo_nonce", 10)
     await plugin.apply_config_once()
     assert transport.photos_taken == 1
     await plugin.on_stop(ctx)
@@ -544,8 +544,8 @@ async def test_a_position_that_does_not_decode_leaves_geolocation_off():
     plugin._on_global_position(broken)
     plugin._on_attitude(_attitude(yaw=0.0))
 
-    ctx.config_kv.set("laser_enabled", True)
-    ctx.config_kv.set("laser_fire_nonce", 1)
+    ctx.config.set("laser_enabled", True)
+    ctx.config.set("laser_fire_nonce", 1)
     await plugin.apply_config_once()
 
     assert plugin.state.laser_range_m == 42.0

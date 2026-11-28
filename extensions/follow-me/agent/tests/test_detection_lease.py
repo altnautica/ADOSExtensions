@@ -188,7 +188,7 @@ async def test_active_holds_the_pinned_camera_and_inactive_releases(
     await _step(plugin, clock.now)
     assert ctx.vision.requests == [("belly", 6.0), ("belly", 6.0)]
 
-    await ctx.config_kv.set("active", False)
+    await ctx.config.set("active", False)
     clock.advance(0.05)
     await _step(plugin, clock.now)
     assert ctx.vision.requests[-1] == ("belly", 0.0)

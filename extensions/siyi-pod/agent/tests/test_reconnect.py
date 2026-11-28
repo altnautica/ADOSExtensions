@@ -140,7 +140,7 @@ class _Host:
 
 class _Ctx:
     def __init__(self) -> None:
-        self.config_kv = _ConfigKV()
+        self.config = _ConfigKV()
         self.mavlink = _Host()
         self.telemetry = _Host()
         self.events = _Host()
@@ -155,7 +155,7 @@ async def test_plugin_survives_an_absent_pod_and_renegotiates_on_reconnect(sleep
     await plugin.on_start(ctx)  # the pod is absent: must not raise
     assert plugin.pod.negotiated is False
     assert plugin.state.connected is False
-    await ctx.config_kv.set("zoom", 4.0)
+    await ctx.config.set("zoom", 4.0)
 
     sleeps.gate.set()
     await _settle()

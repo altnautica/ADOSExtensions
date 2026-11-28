@@ -4,7 +4,9 @@
   "private": true,
   "license": "GPL-3.0-or-later",
   "scripts": {
-    "test": "cd agent && uv run pytest",
-    "pack": "ados plugin sign . --key \"${ADOS_SIGNING_KEY:?set to your <signer>.priv.pem outside the repo}\" --signer-id __PLUGIN_SIGNER__ --output dist/__PLUGIN_ID__.adosplug"
+    "test": "${ADOS_CLI:-ados} plugin test .",
+    "lint": "node __ADOS_EXTENSIONS__/scripts/lint-manifest.mjs manifest.yaml",
+    "archive": "bash __ADOS_EXTENSIONS__/scripts/pack.sh .",
+    "sign": "ADOS_SIGNING_KEY_ID=${ADOS_SIGNING_KEY_ID:-__PLUGIN_SIGNER__} bash __ADOS_EXTENSIONS__/scripts/sign.sh dist/__PLUGIN_ID__-$npm_package_version.adosplug"
   }
 }

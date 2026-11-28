@@ -240,7 +240,7 @@ class _FakeContext:
         with_video: bool = False,
         with_telemetry: bool = False,
     ) -> None:
-        self.config_kv = _FakeConfigKv(config)
+        self.config = _FakeConfigKv(config)
         self.events = _FakeEvents()
         if with_video:
             self.video = _FakeVideo()
@@ -312,7 +312,7 @@ def test_palette_config_applies_to_the_driver() -> None:
         ctx = _FakeContext(config={"palette": "ironbow"})
         await plugin.on_start(ctx)
         try:
-            ctx.config_kv._values["palette"] = "rainbow"
+            ctx.config._values["palette"] = "rainbow"
             await plugin.apply_config_once()
             assert plugin.session.palette == "rainbow"
         finally:
@@ -327,10 +327,10 @@ def test_gain_config_sets_the_radiometric_resolution() -> None:
         ctx = _FakeContext()
         await plugin.on_start(ctx)
         try:
-            ctx.config_kv._values["gain"] = False  # low gain -> wider range
+            ctx.config._values["gain"] = False  # low gain -> wider range
             await plugin.apply_config_once()
             assert plugin.session.tlinear_resolution_k_per_count == 0.1
-            ctx.config_kv._values["gain"] = True  # high gain -> sensitivity
+            ctx.config._values["gain"] = True  # high gain -> sensitivity
             await plugin.apply_config_once()
             assert plugin.session.tlinear_resolution_k_per_count == 0.01
         finally:
@@ -349,13 +349,13 @@ def test_cycle_palette_advances_and_writes_back() -> None:
         try:
             palettes = list_palettes()
             expected = palettes[(palettes.index("ironbow") + 1) % len(palettes)]
-            ctx.config_kv._values["palette_cycle"] = True
+            ctx.config._values["palette_cycle"] = True
             await plugin.apply_config_once()
             assert plugin.session.palette == expected
             # The cycled palette is written back so the picker reflects it.
-            assert await ctx.config_kv.get("palette") == expected
+            assert await ctx.config.get("palette") == expected
             # The one-shot key is cleared so a re-press cycles again.
-            assert await ctx.config_kv.get("palette_cycle") is False
+            assert await ctx.config.get("palette_cycle") is False
         finally:
             await plugin.on_stop(ctx)
 
@@ -370,10 +370,10 @@ def test_ffc_action_triggers_and_resets() -> None:
         await plugin.on_start(ctx)
         try:
             serial = plugin.session.device.serial
-            ctx.config_kv._values["ffc"] = True
+            ctx.config._values["ffc"] = True
             await plugin.apply_config_once()
             assert backend.ffc_calls.get(serial) == 1
-            assert await ctx.config_kv.get("ffc") is False
+            assert await ctx.config.get("ffc") is False
         finally:
             await plugin.on_stop(ctx)
 
