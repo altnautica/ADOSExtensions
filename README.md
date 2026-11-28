@@ -37,7 +37,7 @@
   </picture>
 </p>
 
-ADOS is an open-source platform for software-defined drones, and extensions are how it grows. This repo holds the first-party extensions: subject following, GPS-denied vision navigation, gimbal and camera-pod drivers, and 3D capture and reconstruction (in beta) — **Capture** on the aircraft and **Reconstruct** on a ground GPU node. They are built with the same SDKs and plugin system that are open to everyone, so anything here is something you can build too.
+ADOS is an open-source platform for software-defined drones, and extensions are how it grows. This repo holds the first-party extensions: subject following, GPS-denied vision navigation, gimbal and camera-pod drivers, and 3D capture and reconstruction: **Capture** on the aircraft and **Reconstruct** on a ground GPU node. They are built with the same SDKs and plugin system that are open to everyone, so anything here is something you can build too.
 
 An extension adds a capability to ADOS without forking it: a new panel in Mission Control, a driver for a sensor or gimbal on the drone, or a behavior that spans both. Each one ships as a single signed `.adosplug` archive that an operator installs from a node's **Agent ▸ Extensions** page or the agent CLI, with the permissions it needs shown up front. One manifest describes both halves: the agent half runs as a supervised subprocess on the ADOS Drone Agent (Python or Rust), and the GCS half renders as React panels in a sandboxed iframe in ADOS Mission Control.
 
@@ -87,12 +87,12 @@ An extension adds a capability to ADOS without forking it: a new panel in Missio
 | [siyi-pod](extensions/siyi-pod/README.md) | ADOS SIYI Optical Pod | Agent + GCS | Native SIYI optical-pod driver with per-model capability negotiation: gimbal, zoom, thermal, and a laser rangefinder with subject geolocation |
 | [thermal-camera-flir-lepton-usb](extensions/thermal-camera-flir-lepton-usb/README.md) | ADOS Thermal Camera FLIR Lepton USB UVC | Agent + GCS | FLIR Lepton 3.5 radiometric driver, palettes and spot metering with a GCS overlay. The capture path needs a UVC backend that this repository does not include, so it reports an explicit unavailable state instead of producing readings |
 | [navigation](extensions/navigation/README.md) | ADOS Navigation | Agent (Rust) + GCS | GPS-denied navigation from downward optical flow, with a camera-IMU calibration check and an advisory pre-arm status |
-| [capture](extensions/capture/README.md) | ADOS Capture | Agent (Rust) + GCS | Beta. Capture sessions on a drone or Visor: every camera, IMU, GNSS and Navigation's LiDAR, posed by Navigation or the flight controller; pose-tagged keyframes, session upload and the ground-station relay |
-| [reconstruct](extensions/reconstruct/README.md) | ADOS Reconstruct | Agent (Rust) + GCS | Beta. Reconstruction on a LAN GPU node: splat, mesh, point cloud, occupancy and indoor products from captured sessions, a live map from a streaming drone's scans, and perception offload for drones without an NPU |
+| [capture](extensions/capture/README.md) | ADOS Capture | Agent (Rust) + GCS | Capture sessions on a drone or Visor: every camera, IMU, GNSS and Navigation's LiDAR, posed by Navigation or the flight controller; pose-tagged keyframes, session upload and the ground-station relay |
+| [reconstruct](extensions/reconstruct/README.md) | ADOS Reconstruct | Agent (Rust) + GCS | Reconstruction on a LAN GPU node: splat, mesh, point cloud, occupancy and indoor products from captured sessions, a live map from a streaming drone's scans, and perception offload for drones without an NPU |
 
 Capture and Reconstruct ship as two archives because they run on different machines and ask for different permissions: Capture reads the cameras, the sensors and the pose; Reconstruct owns the GPU and the job queue. Navigation provides the pose and LiDAR both use.
 
-These extensions are under active development and grow with every release; build on them, or start your own, with the SDKs below.
+Build on them, or start your own, with the SDKs below.
 
 ## How ADOS fits together
 
@@ -163,6 +163,7 @@ Reusable libraries from the ADOS Drone Agent, published on crates.io. Versioning
 | [`ados-mavlink-tunnel`](https://crates.io/crates/ados-mavlink-tunnel) | Send large messages over MAVLink TUNNEL frames with chunking and bounded reassembly. | [docs.rs](https://docs.rs/ados-mavlink-tunnel) |
 | [`ados-display-driver`](https://crates.io/crates/ados-display-driver) | Small-display output on Linux: SSD1306/SH1106 OLED over I2C, pixel packers and a framebuffer writer. | [docs.rs](https://docs.rs/ados-display-driver) |
 | [`ados-hmi`](https://crates.io/crates/ados-hmi) | Front-panel input: touchscreen calibration and gestures, button presses and rotary encoders. | [docs.rs](https://docs.rs/ados-hmi) |
+| [`ados-term`](https://crates.io/crates/ados-term) | Full-screen terminal toolkit for installers and deploy wizards: theme, frame compositor, tty backends, step-progress renderers and a streaming command runner. | [docs.rs](https://docs.rs/ados-term) |
 <!-- /ados-family:crates -->
 
 ## Toolkit

@@ -6,10 +6,20 @@ RPC envelope, the capability-gated transport, and a typed
 
 ## Install
 
+The SDK is not published to a package registry. Use it from a clone of
+ADOSExtensions: build it in the workspace and depend on it by path.
+
 ```sh
-pnpm add @altnautica/plugin-sdk
-# or
-npm install @altnautica/plugin-sdk
+git clone https://github.com/altnautica/ADOSExtensions.git
+cd ADOSExtensions
+pnpm install
+pnpm --filter @altnautica/plugin-sdk build
+```
+
+In your extension's `package.json`:
+
+```json
+"dependencies": { "@altnautica/plugin-sdk": "link:../ADOSExtensions/packages/plugin-sdk" }
 ```
 
 ## Hello plugin

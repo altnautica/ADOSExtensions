@@ -22,7 +22,7 @@ contracts explicit and permission-scoped.
 ## Stack and Commands
 
 - pnpm workspaces for TypeScript and React GCS halves.
-- Python 3.11 workspace support for agent halves.
+- Python 3.11 workspace support and a root Cargo workspace for agent halves.
 - Each extension owns its manifest, source, tests, build output, and changelog.
 - Common commands:
 
@@ -35,6 +35,9 @@ pnpm build:mavlink-gimbal-v2       pnpm test:mavlink-gimbal-v2
 pnpm build:follow-me               pnpm test:follow-me
 pnpm build:siyi-pod                pnpm test:siyi-pod
 pnpm build:navigation              pnpm test:navigation
+pnpm build:capture                 pnpm test:capture
+pnpm build:reconstruct             pnpm test:reconstruct
+pnpm test:mapping-ui
 
 # Manifest against the code it describes (permissions, slots, versions).
 node scripts/lint-manifest.mjs extensions/<name>/manifest.yaml
@@ -53,11 +56,15 @@ uv run pytest extensions/siyi-pod/agent/tests
 uv run pytest extensions/thermal-camera-flir-lepton-usb/agent/tests
 ```
 
-The Rust agent half builds against a sibling `ADOSDroneAgent` checkout:
+Rust agent halves and the shared crates build against a sibling
+`ADOSDroneAgent` checkout:
 
 ```bash
-DEVELOPER_DIR=/Library/Developer/CommandLineTools cargo test -p navigation
+cargo test -p navigation
 ```
+
+Likewise `capture-service`, `capture-link`, `reconstruct-node`,
+`reconstruct-offload`, `ados-scan2d`, `ados-livemap` and `ados-voxmap`.
 
 Packing asserts both halves are present, so pack before you claim an extension
 ships:
@@ -77,8 +84,16 @@ ships:
   `extensions/follow-me/`
 - SIYI optical pod extension:
   `extensions/siyi-pod/`
-- Vision-nav extension:
+- Navigation extension:
   `extensions/navigation/`
+- Capture extension:
+  `extensions/capture/`
+- Reconstruct extension:
+  `extensions/reconstruct/`
+- Shared Rust crates (mapping wire contract, transport, pose, planar SLAM,
+  live map, voxel map): `crates/`
+- Shared packages: `packages/mapping-ui/`, `packages/plugin-sdk/`,
+  `packages/extension-ui/`, `packages/create-ados-plugin/`
 - GCS halves: `extensions/*/gcs/`
 - Agent halves: `extensions/*/agent/`
 - Locales: `extensions/*/locales/`
@@ -166,8 +181,8 @@ tooling or host contracts require a broader update.
 
 ## Related Public Projects
 
-- [ADOS Drone Agent](https://github.com/altnautica/ADOSDroneAgent) - Python
-  agent runtime for extension agent halves.
+- [ADOS Drone Agent](https://github.com/altnautica/ADOSDroneAgent) - agent
+  whose plugin host runs extension agent halves (Rust or Python).
 - [ADOS Mission Control](https://github.com/altnautica/ADOSMissionControlGCS) -
   browser GCS runtime for extension UI halves.
 - [ADOS Documentation](https://github.com/altnautica/Documentation) - public
