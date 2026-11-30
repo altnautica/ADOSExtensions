@@ -57,7 +57,7 @@ dependencies = [
 
 [[package]]
 name = "ados-config"
-version = "0.124.0"
+version = "0.124.34"
 dependencies = [
  "ados-macpin",
  "ados-protocol",
@@ -172,16 +172,26 @@ dependencies = [
 
 [[package]]
 name = "ados-offload"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "serde",
 ]
 
 [[package]]
+name = "ados-proc"
+version = "0.124.34"
+dependencies = [
+ "nix 0.29.0",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "ados-protocol"
-version = "0.124.0"
+version = "0.124.34"
 dependencies = [
  "base64 0.23.1",
+ "blake2",
  "bytes",
  "getrandom 0.4.2",
  "hex",
@@ -200,7 +210,6 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
- "ureq 2.12.1",
 ]
 
 [[package]]
@@ -223,7 +232,7 @@ dependencies = [
 
 [[package]]
 name = "ados-sdk"
-version = "0.124.0"
+version = "0.124.34"
 dependencies = [
  "ados-protocol",
  "async-trait",
@@ -240,9 +249,10 @@ dependencies = [
 
 [[package]]
 name = "ados-sensorbus"
-version = "0.124.0"
+version = "0.124.34"
 dependencies = [
  "ados-protocol",
+ "bytes",
  "jsonschema 0.18.3",
  "nix 0.29.0",
  "prost",
@@ -258,19 +268,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "ados-time"
+version = "0.124.34"
+dependencies = [
+ "ados-config",
+ "ados-protocol",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "ados-vision"
-version = "0.124.0"
+version = "0.124.34"
 dependencies = [
  "ados-protocol",
 ]
 
 [[package]]
 name = "ados-vision-engine"
-version = "0.124.0"
+version = "0.124.34"
 dependencies = [
  "ados-config",
+ "ados-proc",
  "ados-protocol",
  "ados-sensorbus",
+ "ados-time",
  "ados-vision",
  "anyhow",
  "memmap2",
@@ -1001,6 +1023,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7eff00be299a18769011411c9def0d827e8f2d7bf0c3dbf53633147a8867fd1f"
 dependencies = [
  "no_std_io2",
+]
+
+[[package]]
+name = "blake2"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5b5d4d889834ee8ecfc0f8426ad30faf7cdcb10f741a8e6d7224d95325479f6f"
+dependencies = [
+ "digest 0.11.3",
 ]
 
 [[package]]
@@ -1798,7 +1829,7 @@ dependencies = [
  "js-sys",
  "serde",
  "serde_json",
- "ureq 3.3.0",
+ "ureq",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -4357,7 +4388,7 @@ dependencies = [
  "ort-sys",
  "smallvec",
  "tracing",
- "ureq 3.3.0",
+ "ureq",
 ]
 
 [[package]]
@@ -4368,7 +4399,7 @@ checksum = "8d22b0417f1838db5a3ac0b3f98dfe39f6fb73624aa0a27c6bbb5040b9c7db2b"
 dependencies = [
  "hmac-sha256",
  "lzma-rust2",
- "ureq 3.3.0",
+ "ureq",
 ]
 
 [[package]]
@@ -7677,20 +7708,6 @@ name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
-
-[[package]]
-name = "ureq"
-version = "2.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02d1a66277ed75f640d608235660df48c8e3c19f3b4edb6a263315626cc3c01d"
-dependencies = [
- "base64 0.22.1",
- "log",
- "once_cell",
- "serde",
- "serde_json",
- "url",
-]
 
 [[package]]
 name = "ureq"
