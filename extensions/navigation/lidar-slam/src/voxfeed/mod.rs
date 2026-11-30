@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 
 use ados_mapping_pose::lidar_scan::LidarScan;
 use ados_mapping_protocol::capture::{PolarScan, PoseDescriptor, VioHealth};
-use ados_protocol::voxmap::{VoxmapWriter, VOXMAP_GROUP, VOXMAP_PATH};
+use ados_protocol::voxmap::{voxmap_path, VoxmapWriter, VOXMAP_GROUP};
 use ados_voxmap::{Pose, VoxTier};
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -80,7 +80,7 @@ impl FeedOptions {
             settings: settings.clone(),
             planar: sensors.planar && settings.planar,
             depth: depth.clone(),
-            path: PathBuf::from(VOXMAP_PATH),
+            path: voxmap_path(),
             group: Some(VOXMAP_GROUP.to_string()),
             now: Arc::new(move || clock.now_ns()),
         }
