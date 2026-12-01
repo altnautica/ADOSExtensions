@@ -22,5 +22,7 @@ ados-protocol = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+
+[target.'cfg(unix)'.dev-dependencies]
 # The bench's per-thread CPU clock (already in the workspace lock).
 libc = "0.2"

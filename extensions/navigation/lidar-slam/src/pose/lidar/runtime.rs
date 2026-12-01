@@ -22,6 +22,7 @@
 //! the process may execute from, which a sandboxed node has neither of; the
 //! status names it ([`Resolved::note`]).
 
+#[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
@@ -59,6 +60,7 @@ pub struct Sources<'a> {
 
 /// `path` itself, refused unless it resolves inside `install` without
 /// passing through a symlink (its canonical form equals its absolute form).
+#[cfg(unix)]
 fn contained(path: &Path, install: &Path) -> Result<PathBuf, RuntimeError> {
     let refuse = |why: String| RuntimeError::Unsafe {
         path: path.to_path_buf(),
@@ -85,6 +87,7 @@ fn contained(path: &Path, install: &Path) -> Result<PathBuf, RuntimeError> {
 /// The prebuilt runtime when it is there and safe, its project with it; the
 /// uv fallback (`uv`: a path, or a bare name looked up on `PATH`) when there
 /// is no runtime at all.
+#[cfg(unix)]
 pub fn resolve(src: Sources<'_>, uv: &Path) -> Result<Resolved, RuntimeError> {
     let runtime = src.runtime;
     if runtime.symlink_metadata().is_ok() {
@@ -128,8 +131,19 @@ pub fn resolve(src: Sources<'_>, uv: &Path) -> Result<Resolved, RuntimeError> {
     })
 }
 
+/// The runtime's ownership and mode checks need a unix host, so no launcher
+/// is resolved here.
+#[cfg(not(unix))]
+pub fn resolve(src: Sources<'_>, _uv: &Path) -> Result<Resolved, RuntimeError> {
+    Err(RuntimeError::Unsafe {
+        path: src.runtime.to_path_buf(),
+        why: "ownership and mode checks are unavailable on this platform".into(),
+    })
+}
+
 /// This process's effective uid, read off `/proc/self` (owned by it); `None`
 /// when unreadable, which leaves root the only trusted owner.
+#[cfg(unix)]
 fn euid() -> Option<u32> {
     std::fs::metadata("/proc/self").ok().map(|m| m.uid())
 }
@@ -137,6 +151,7 @@ fn euid() -> Option<u32> {
 /// Why `path` (described by `meta`) may not hold runnable code: owned by
 /// someone other than root or `euid`, or writable by group or others (unless
 /// `sticky_ok` and the sticky bit is set).
+#[cfg(unix)]
 fn unsafe_entry(meta: &std::fs::Metadata, euid: Option<u32>, sticky_ok: bool) -> Option<String> {
     let uid = meta.uid();
     if uid != 0 && Some(uid) != euid {
@@ -154,6 +169,7 @@ fn unsafe_entry(meta: &std::fs::Metadata, euid: Option<u32>, sticky_ok: bool) ->
 
 /// Check the runtime tree and every directory above it; the first offending
 /// path and why.
+#[cfg(unix)]
 pub fn check_tree(root: &Path, euid: Option<u32>) -> Result<(), (PathBuf, String)> {
     let root = std::path::absolute(root).map_err(|e| (root.to_path_buf(), e.to_string()))?;
     for dir in root.ancestors().skip(1) {
@@ -189,6 +205,7 @@ pub fn check_tree(root: &Path, euid: Option<u32>) -> Result<(), (PathBuf, String
 
 /// `program` itself when it names a path, else the first executable file of
 /// that name on `PATH`.
+#[cfg(unix)]
 fn find_program(program: &Path) -> Option<PathBuf> {
     let runnable = |p: &Path| {
         p.metadata()

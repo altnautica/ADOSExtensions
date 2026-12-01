@@ -60,6 +60,8 @@ impl WeSource {
                 .map_err(|_| DepthSourceError::Stream("bind address".into()))?
         };
         let socket = UdpSocket::bind(bind)?;
+        #[cfg(windows)]
+        widen_receive_buffer(&socket);
         socket.connect(server)?;
         socket.send(SUBSCRIBE)?;
         Ok(Self {
@@ -168,5 +170,18 @@ impl DepthSource for WeSource {
 
     fn recycle(&mut self, frame: DepthFrame) {
         self.asm.recycle(frame.depth_mm);
+    }
+}
+
+/// The receive buffer a Windows socket is given: its small default overflows
+/// on a burst of one frame's datagrams and drops the frame.
+#[cfg(windows)]
+const RECV_BUFFER_BYTES: usize = 4 * 1024 * 1024;
+
+/// Best effort: a refused size leaves the default, and frames may drop.
+#[cfg(windows)]
+fn widen_receive_buffer(socket: &UdpSocket) {
+    if let Err(e) = socket2::SockRef::from(socket).set_recv_buffer_size(RECV_BUFFER_BYTES) {
+        tracing::warn!(error = %e, "depth_we_recv_buffer_unchanged");
     }
 }

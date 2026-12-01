@@ -1,10 +1,13 @@
 use std::collections::VecDeque;
+#[cfg(unix)]
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ados_mapping_pose::lidar_scan::LidarScan;
 use ados_mapping_pose::se3;
+#[cfg(unix)]
 use ados_mapping_protocol::capture::{PolarScan, VioHealth};
+#[cfg(unix)]
 use ados_protocol::voxmap::{ReadStatus, VoxSnapshot, VoxmapReader, VoxmapWriter, VOX_OCCUPIED};
 use ados_voxmap::{Pose, VoxMapConfig, VoxTier, VoxelState};
 
@@ -12,8 +15,11 @@ use super::config::{Sensors, VoxmapSettings};
 use super::convert::{body_from_sensor, mount_pose};
 use super::feeder::{Feeder, Input};
 use super::queue::Queue;
+#[cfg(unix)]
 use super::{FeedOptions, TierName, VoxFeed};
-use crate::depth_source::{DepthFrame, DepthSettings, Extrinsic};
+#[cfg(unix)]
+use crate::depth_source::DepthSettings;
+use crate::depth_source::{DepthFrame, Extrinsic};
 
 const SEC: u64 = 1_000_000_000;
 /// The sensor and the body, 2 m up at the map origin.
@@ -250,6 +256,7 @@ fn the_body_pose_comes_from_the_sensor_pose_and_the_mount() {
 
 /// A tempdir only this process may write: the seam writer publishes only into
 /// such a directory (a umask of `002` leaves a fresh one group-writable).
+#[cfg(unix)]
 fn private_tempdir() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::set_permissions(
@@ -260,6 +267,7 @@ fn private_tempdir() -> tempfile::TempDir {
     dir
 }
 
+#[cfg(unix)]
 #[test]
 fn the_published_map_reads_back_through_the_seam() {
     let dir = private_tempdir();
@@ -331,6 +339,7 @@ fn a_full_queue_drops_its_oldest_input_and_never_waits() {
     );
 }
 
+#[cfg(unix)]
 fn polar(t: [f32; 3]) -> PolarScan {
     PolarScan {
         t_ns: 0,
@@ -346,6 +355,7 @@ fn polar(t: [f32; 3]) -> PolarScan {
 
 /// The running feed publishes the map at 10 Hz of its clock, and a burst of
 /// scans while it works costs the sender nothing but drops.
+#[cfg(unix)]
 #[test]
 fn the_feed_thread_publishes_and_never_blocks_the_lidar_path() {
     let dir = private_tempdir();

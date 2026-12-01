@@ -1,6 +1,8 @@
 //! Publishing the map over the agent's voxel-map seam.
 
-use ados_protocol::voxmap::{VoxTier, VoxmapError, VoxmapMeta, VoxmapWriter};
+use ados_protocol::voxmap::{VoxTier, VoxmapMeta};
+#[cfg(unix)]
+use ados_protocol::voxmap::{VoxmapError, VoxmapWriter};
 
 use crate::insert::Pose;
 use crate::VoxMap;
@@ -20,6 +22,7 @@ impl VoxMap {
         }
     }
 
+    #[cfg(unix)]
     /// Publish occupancy and distance through `writer` (created for this
     /// map's [`dims`](VoxMap::dims)), unrolling the ring into window order,
     /// x fastest. Returns the publication's guard value.
@@ -35,6 +38,7 @@ impl VoxMap {
         })
     }
 
+    #[cfg(unix)]
     /// Write the class plane into `occ` and the decimetre distance plane into
     /// `esdf`, both in window order.
     pub(crate) fn unroll_planes(&self, occ: &mut [u8], esdf: &mut [u8]) {

@@ -368,6 +368,7 @@ fn config_defaults_off_and_validates() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_missing_realsense_library_is_unavailable() {
     let s = DepthSettings {

@@ -6,15 +6,24 @@
 //! one task per accepted connection, with upgrades carried so a WebSocket route
 //! works over the socket exactly as over TCP.
 
+#[cfg(unix)]
 use std::convert::Infallible;
+#[cfg(unix)]
 use std::future::Future;
 
+#[cfg(unix)]
 use axum::body::Body;
+#[cfg(unix)]
 use axum::Router;
+#[cfg(unix)]
 use hyper::body::Incoming;
+#[cfg(unix)]
 use hyper_util::rt::{TokioExecutor, TokioIo};
+#[cfg(unix)]
 use hyper_util::server::conn::auto::Builder as ConnBuilder;
+#[cfg(unix)]
 use tokio::net::{UnixListener, UnixStream};
+#[cfg(unix)]
 use tower::Service;
 
 /// Marker inserted into every request that arrived over a Unix socket, so a
@@ -24,6 +33,7 @@ use tower::Service;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnixPeer;
 
+#[cfg(unix)]
 /// Accept connections on `listener` and serve `app` on each until `shutdown`
 /// resolves. Connections already accepted run to completion on their own tasks.
 pub async fn serve_unix<F>(listener: UnixListener, app: Router, shutdown: F)
@@ -47,6 +57,7 @@ where
     }
 }
 
+#[cfg(unix)]
 /// Drive one accepted connection through hyper with the axum service.
 async fn serve_conn(stream: UnixStream, app: Router) {
     let svc = hyper::service::service_fn(move |req: hyper::Request<Incoming>| {
@@ -66,7 +77,7 @@ async fn serve_conn(stream: UnixStream, app: Router) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use axum::http::request::Parts;

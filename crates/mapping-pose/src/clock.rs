@@ -13,6 +13,7 @@ use ados_capture_contract::Timebase;
 use serde::Deserialize;
 
 /// Host `CLOCK_MONOTONIC`, nanoseconds.
+#[cfg(unix)]
 pub fn mono_ns() -> u64 {
     match nix::time::clock_gettime(nix::time::ClockId::CLOCK_MONOTONIC) {
         Ok(ts) => (ts.tv_sec() as i128 * 1_000_000_000 + ts.tv_nsec() as i128).max(0) as u64,
@@ -20,12 +21,31 @@ pub fn mono_ns() -> u64 {
     }
 }
 
+/// Monotonic nanoseconds since the first call, never 0 (0 reads as unset);
+/// process-local on non-unix hosts (no `CLOCK_MONOTONIC` there).
+#[cfg(not(unix))]
+pub fn mono_ns() -> u64 {
+    use std::sync::LazyLock;
+    use std::time::Instant;
+    static ORIGIN: LazyLock<Instant> = LazyLock::new(Instant::now);
+    (ORIGIN.elapsed().as_nanos() as u64).saturating_add(1)
+}
+
 /// Host `CLOCK_REALTIME`, nanoseconds since the Unix epoch.
+#[cfg(unix)]
 pub fn realtime_ns() -> i64 {
     match nix::time::clock_gettime(nix::time::ClockId::CLOCK_REALTIME) {
         Ok(ts) => ts.tv_sec() * 1_000_000_000 + ts.tv_nsec(),
         Err(_) => 0,
     }
+}
+
+/// Wall-clock nanoseconds since the Unix epoch (non-unix hosts).
+#[cfg(not(unix))]
+pub fn realtime_ns() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as i64)
 }
 
 /// Env override of the clock sidecar path.

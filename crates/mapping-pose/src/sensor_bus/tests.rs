@@ -1,5 +1,7 @@
 use super::*;
+#[cfg(unix)]
 use ados_sensorbus::{encode, Origin};
+#[cfg(unix)]
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 fn imu(t0: u64, n: u64, step: u64) -> ImuBatch {
@@ -57,6 +59,7 @@ fn triggers_join_by_sequence_then_by_time() {
     assert!(s.join_trigger("cam_fr", Some(1), 0).is_none());
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn ingest_subscribes_and_forwards_decoded_frames() {
     let dir = tempfile::tempdir().unwrap();

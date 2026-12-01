@@ -1,3 +1,4 @@
+#![cfg(unix)]
 //! The exposure lock through the real capture loop: a camera slower than the
 //! reply budget answers the PUT `pending`, and a later state read carries
 //! the applied read-back values.

@@ -34,7 +34,9 @@ use std::time::{Duration, Instant};
 
 use ados_mapping_pose::lidar_scan::LidarScan;
 use ados_mapping_protocol::capture::{PolarScan, PoseDescriptor, VioHealth};
-use ados_protocol::voxmap::{voxmap_path, VoxmapWriter, VOXMAP_GROUP};
+#[cfg(unix)]
+use ados_protocol::voxmap::VoxmapWriter;
+use ados_protocol::voxmap::{voxmap_path, VOXMAP_GROUP};
 use ados_voxmap::{Pose, VoxTier};
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -42,6 +44,8 @@ use serde::Serialize;
 use crate::depth_source::{DepthSettings, DepthSourceKind, DepthStatus};
 
 pub use config::{Sensors, VoxWindow, VoxmapSettings};
+#[cfg(not(unix))]
+use feeder::VoxmapWriter;
 use feeder::{Feeder, Input};
 use queue::{Queue, QUEUE_DEPTH};
 

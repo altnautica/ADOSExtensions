@@ -1,3 +1,4 @@
+#![cfg(unix)]
 //! Frame-cost benchmark: one 10 Hz frame of a 3D lidar (20 000 returns over
 //! 360 x -7..52 degrees, 40 m) flying north at 3 m/s, 2 m above the ground,
 //! through a Poisson forest of 1 trunk per 25 m^2.

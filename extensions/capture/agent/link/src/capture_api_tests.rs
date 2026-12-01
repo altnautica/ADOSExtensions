@@ -3,10 +3,13 @@ use axum::http::StatusCode;
 use super::*;
 use crate::api::drone_router;
 use crate::api::tests::{call, test_api};
+#[cfg(unix)]
 use crate::control::tests::fake_control_socket;
+#[cfg(unix)]
 use ados_mapping_protocol::capture_ctl::{codes as ctl_codes, CtlReply, ExposureMode};
 use ados_mapping_transport::testing::FakeHost;
 
+#[cfg(unix)]
 fn live_view() -> CaptureStateView {
     let mut v = idle_view(StorageView {
         free_bytes: Some(812_345_678_901),
@@ -22,6 +25,7 @@ fn live_view() -> CaptureStateView {
 
 /// A capture service that records, refuses a second start and answers the
 /// rest.
+#[cfg(unix)]
 fn service(req: CtlRequest) -> CtlReply {
     match req {
         CtlRequest::Start(args) if args.site.as_deref() == Some("busy") => {
@@ -56,6 +60,7 @@ fn service(req: CtlRequest) -> CtlReply {
     }
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn capture_actions_reach_the_control_socket_with_their_args() {
     let dir = tempfile::tempdir().unwrap();
@@ -142,6 +147,7 @@ async fn capture_actions_reach_the_control_socket_with_their_args() {
     assert_eq!(body["error"], "E_CLOCK_NOT_READY");
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn state_and_coverage_read_the_service() {
     let dir = tempfile::tempdir().unwrap();

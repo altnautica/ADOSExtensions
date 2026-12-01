@@ -9,8 +9,11 @@
 use std::io;
 
 use ados_mapping_protocol::capture_ctl::{codes, CtlReply, CtlRequest};
+#[cfg(unix)]
 use ados_protocol::ipc::bind_command_socket;
+#[cfg(unix)]
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+#[cfg(unix)]
 use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -25,6 +28,7 @@ pub struct ControlMsg {
 const MAX_LINE: usize = 16 * 1024;
 
 /// Bind the control socket and spawn its accept loop.
+#[cfg(unix)]
 pub async fn serve_control(
     socket_path: &str,
     tx: mpsc::Sender<ControlMsg>,
@@ -50,6 +54,18 @@ pub async fn serve_control(
     }))
 }
 
+/// The control socket is a Unix socket: unavailable on this host.
+#[cfg(not(unix))]
+pub async fn serve_control(
+    _socket_path: &str,
+    _tx: mpsc::Sender<ControlMsg>,
+) -> io::Result<JoinHandle<()>> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "unix sockets are unavailable on this platform",
+    ))
+}
+
 /// Parse one request line.
 pub fn parse_request(line: &str) -> Result<CtlRequest, CtlReply> {
     if line.len() > MAX_LINE {
@@ -58,6 +74,7 @@ pub fn parse_request(line: &str) -> Result<CtlRequest, CtlReply> {
     serde_json::from_str(line.trim()).map_err(|e| CtlReply::err(codes::BAD_REQUEST, e.to_string()))
 }
 
+#[cfg(unix)]
 async fn handle_conn(stream: UnixStream, tx: mpsc::Sender<ControlMsg>) -> io::Result<()> {
     let (read_half, mut write_half) = stream.into_split();
     let mut reader = BufReader::new(read_half).take(MAX_LINE as u64 + 1);
@@ -92,7 +109,7 @@ async fn handle_conn(stream: UnixStream, tx: mpsc::Sender<ControlMsg>) -> io::Re
     write_half.flush().await
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use ados_mapping_protocol::capture_ctl::MarkArgs;

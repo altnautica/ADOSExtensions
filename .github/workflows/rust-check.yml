@@ -121,3 +121,45 @@ jobs:
 
       - name: Check the release target compiles
         run: cargo zigbuild ${WE_CRATES} --target aarch64-unknown-linux-musl
+
+  # The whole workspace builds and tests on the developer hosts too; the
+  # Linux-only services and their Unix-socket tests are gated out there.
+  cross-platform-check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check out the agent SDK (sibling path for the workspace path dep)
+        run: |
+          dest="${GITHUB_WORKSPACE}/../ADOSDroneAgent"
+          git clone --filter=blob:none \
+            https://github.com/altnautica/ADOSDroneAgent "${dest}"
+          git -C "${dest}" checkout "$(cat ADOS_AGENT_REV)"
+          echo "agent SDK from ADOSDroneAgent@$(git -C "${dest}" rev-parse --short HEAD)"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ matrix.os }}-workspace-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ matrix.os }}-workspace-
+
+      - name: Check
+        run: cargo check --workspace --all-targets
+
+      - name: Test
+        run: cargo test --workspace

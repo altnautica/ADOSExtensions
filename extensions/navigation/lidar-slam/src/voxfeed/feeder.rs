@@ -4,7 +4,9 @@
 
 use ados_livemap::BAND_TOP_M;
 use ados_mapping_pose::lidar_scan::LidarScan;
-use ados_protocol::voxmap::{VoxmapError, VoxmapWriter};
+use ados_protocol::voxmap::VoxmapError;
+#[cfg(unix)]
+use ados_protocol::voxmap::VoxmapWriter;
 use ados_voxmap::{ConfigError, Pose, VoxMap, VoxMapConfig, VoxTier};
 
 use super::convert::{blocked, body_from_sensor, flu_to_frd};
@@ -208,6 +210,7 @@ impl Feeder {
     /// One frame at ADOS time `now_ns`: decay, the distance field, and the
     /// publication through `writer` once a pose has placed the map. Returns
     /// whether it published.
+    #[cfg(unix)]
     pub fn frame(
         &mut self,
         now_ns: u64,
@@ -222,5 +225,41 @@ impl Feeder {
             }
             _ => Ok(false),
         }
+    }
+
+    /// One frame at ADOS time `now_ns`: decay and the distance field. No
+    /// writer exists on this host, so nothing is published.
+    #[cfg(not(unix))]
+    pub fn frame(
+        &mut self,
+        now_ns: u64,
+        writer: Option<&mut VoxmapWriter>,
+    ) -> Result<bool, VoxmapError> {
+        self.map.decay(now_ns);
+        self.map.tick_esdf();
+        match writer {
+            Some(w) => match *w {},
+            None => Ok(false),
+        }
+    }
+}
+
+/// The seam writer's stand-in on hosts without the agent's voxel-map seam
+/// (a Unix-only shared file): it cannot be created, so no value exists.
+#[cfg(not(unix))]
+pub enum VoxmapWriter {}
+
+#[cfg(not(unix))]
+impl VoxmapWriter {
+    /// Always refused: the seam is unavailable on this platform.
+    pub fn create(
+        _path: &std::path::Path,
+        _dims: [u16; 3],
+        _group: Option<&str>,
+    ) -> Result<Self, VoxmapError> {
+        Err(VoxmapError::Io(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "the voxel-map seam is unavailable on this platform",
+        )))
     }
 }

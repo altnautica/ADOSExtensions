@@ -1,4 +1,5 @@
 use std::path::Path;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 use ados_capture_contract::Rig;
@@ -8,7 +9,9 @@ use serde_json::json;
 use super::supervise::{apply_line, health_of, world_from_body};
 use super::wire::{encode_scan, parse_line, ChildPose};
 use super::*;
-use ados_mapping_pose::{se3, PoseProvider, PoseTrack};
+#[cfg(unix)]
+use ados_mapping_pose::PoseProvider;
+use ados_mapping_pose::{se3, PoseTrack};
 
 /// `T_body_lidar`: LiDAR yawed +90 deg about body z, 0.1 m forward, 0.2 m up.
 const T_BODY_LIDAR: [f64; 16] = [
@@ -176,6 +179,7 @@ async fn spawn_rejects_unknown_or_non_lidar_sensors() {
 
 /// A stand-in `kiss_icp_live`: answers each scan with `T_w_l` = 0.1 m per
 /// scan along LiDAR x and fixed eigenvalues, then exits after five scans.
+#[cfg(unix)]
 pub(super) const FAKE_MAIN: &str = r#"
 import json, socket, struct, sys
 a = sys.argv[1:]
@@ -205,6 +209,7 @@ while True:
         sys.exit(3)
 "#;
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn supervises_and_restarts_a_fake_child() {
     if std::process::Command::new("python3")

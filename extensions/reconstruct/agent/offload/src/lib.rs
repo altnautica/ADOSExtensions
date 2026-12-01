@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use ados_mapping_transport::credentials::CredentialStore;
 use ados_mapping_transport::host::Host;
+#[cfg(unix)]
 use ados_mapping_transport::serve_unix;
 use ados_sdk::{ClientError, Plugin, PluginContext};
 use tokio::sync::watch;
@@ -86,20 +87,7 @@ impl OffloadPlugin {
                 host: host.clone(),
                 credentials: credentials.clone(),
             }));
-        if let Some(path) = ados_sdk::http::socket_path() {
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            let listener = ados_sdk::http::bind(&path)?;
-            let mut stop = shutdown.clone();
-            self.tasks.push(tokio::spawn(serve_unix(
-                listener,
-                api::router(api),
-                async move {
-                    let _ = stop.wait_for(|s| *s).await;
-                },
-            )));
-        }
+        self.serve_http(api, &shutdown)?;
         self.tasks.push(tokio::spawn(
             Streamer {
                 host: host.clone(),
@@ -117,6 +105,46 @@ impl OffloadPlugin {
             }
             .run(shutdown),
         ));
+        Ok(())
+    }
+
+    /// Serve the drone routes on the plugin's HTTP socket, when the host set
+    /// one.
+    #[cfg(unix)]
+    fn serve_http(
+        &mut self,
+        api: api::DroneApi,
+        shutdown: &watch::Receiver<bool>,
+    ) -> std::io::Result<()> {
+        if let Some(path) = ados_sdk::http::socket_path() {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let listener = ados_sdk::http::bind(&path)?;
+            let mut stop = shutdown.clone();
+            self.tasks.push(tokio::spawn(serve_unix(
+                listener,
+                api::router(api),
+                async move {
+                    let _ = stop.wait_for(|s| *s).await;
+                },
+            )));
+        }
+        Ok(())
+    }
+
+    /// The plugin's HTTP socket is a Unix socket: none is served on this host.
+    #[cfg(not(unix))]
+    fn serve_http(
+        &mut self,
+        _api: api::DroneApi,
+        _shutdown: &watch::Receiver<bool>,
+    ) -> std::io::Result<()> {
+        if ados_sdk::http::socket_path().is_some() {
+            tracing::warn!(
+                "reconstruct_http_unavailable: unix sockets are unavailable on this platform"
+            );
+        }
         Ok(())
     }
 }
