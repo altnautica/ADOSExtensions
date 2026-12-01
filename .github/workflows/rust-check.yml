@@ -135,6 +135,11 @@ jobs:
       run:
         shell: bash
     steps:
+      # Windows runners default to core.autocrlf=true, which rewrites LF sources
+      # and fixtures to CRLF on checkout; tests compare the committed bytes.
+      - name: Check out files byte-for-byte
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@v4
 
       - name: Check out the agent SDK (sibling path for the workspace path dep)
@@ -162,4 +167,4 @@ jobs:
         run: cargo check --workspace --all-targets
 
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
