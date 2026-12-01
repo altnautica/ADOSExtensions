@@ -30,9 +30,9 @@ pub mod wire;
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests_runtime;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests_setup;
 
 use std::path::PathBuf;

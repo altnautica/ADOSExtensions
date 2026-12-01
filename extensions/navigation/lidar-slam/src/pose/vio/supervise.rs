@@ -9,18 +9,25 @@
 //! and returns to the minimum after a run of at least [`HEALTHY_RUN`].
 
 use std::path::PathBuf;
-use std::process::{ExitStatus, Stdio};
+use std::process::ExitStatus;
+#[cfg(unix)]
+use std::process::Stdio;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ados_mapping_protocol::capture::{PoseSource, VioHealth};
+#[cfg(unix)]
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
+#[cfg(unix)]
 use tokio::net::{UnixListener, UnixStream};
+#[cfg(unix)]
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
-use super::wire::{encode_hello, parse_line, ChildLine, ChildState, ChildStatus};
+#[cfg(unix)]
+use super::wire::encode_hello;
+use super::wire::{parse_line, ChildLine, ChildState, ChildStatus};
 use super::VioCounters;
 use ados_mapping_pose::{diagonal_cov, se3, PoseEstimate, PoseQuality, PoseTrack};
 
@@ -29,6 +36,7 @@ pub const MAX_BACKOFF: Duration = Duration::from_secs(30);
 pub const HEALTHY_RUN: Duration = Duration::from_secs(60);
 
 /// How long the stdout reader may keep draining after the child exits.
+#[cfg(unix)]
 const STDOUT_DRAIN: Duration = Duration::from_secs(1);
 
 /// Everything needed to start the child.
@@ -113,6 +121,7 @@ fn mark_down(track: &PoseTrack) {
     track.set_health(VioHealth::Lost);
 }
 
+#[cfg(unix)]
 fn discard(rx: &mut mpsc::Receiver<Vec<u8>>) {
     while rx.try_recv().is_ok() {}
 }
@@ -152,6 +161,7 @@ pub async fn supervise(
     }
 }
 
+#[cfg(unix)]
 async fn read_stdout(out: impl AsyncRead + Unpin, track: Arc<PoseTrack>, t_imu_body: [f64; 16]) {
     let mut lines = BufReader::new(out).lines();
     let mut health = VioHealth::Lost;
@@ -160,6 +170,7 @@ async fn read_stdout(out: impl AsyncRead + Unpin, track: Arc<PoseTrack>, t_imu_b
     }
 }
 
+#[cfg(unix)]
 async fn log_stderr(err: impl AsyncRead + Unpin) {
     let mut lines = BufReader::new(err).lines();
     while let Ok(Some(line)) = lines.next_line().await {
@@ -167,6 +178,7 @@ async fn log_stderr(err: impl AsyncRead + Unpin) {
     }
 }
 
+#[cfg(unix)]
 async fn send(conn: &mut Option<UnixStream>, msg: &[u8]) {
     let Some(stream) = conn.as_mut() else { return };
     if let Err(e) = stream.write_all(msg).await {
@@ -175,6 +187,7 @@ async fn send(conn: &mut Option<UnixStream>, msg: &[u8]) {
     }
 }
 
+#[cfg(unix)]
 async fn run_once(
     spec: &ChildSpec,
     imu_rx: &mut mpsc::Receiver<Vec<u8>>,
@@ -227,4 +240,18 @@ async fn run_once(
     }
     err_task.abort();
     status
+}
+
+/// The child talks over a Unix socket, so it cannot run on this host.
+#[cfg(not(unix))]
+async fn run_once(
+    _spec: &ChildSpec,
+    _imu_rx: &mut mpsc::Receiver<Vec<u8>>,
+    _frame_rx: &mut mpsc::Receiver<Vec<u8>>,
+    _track: &Arc<PoseTrack>,
+) -> std::io::Result<ExitStatus> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "unix sockets are unavailable on this platform",
+    ))
 }

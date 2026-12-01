@@ -2,25 +2,39 @@
 //! by a simulator stepping its grants faster than real time against a
 //! barrier that waits for every registered participant.
 
+#[cfg(unix)]
 use std::collections::BTreeMap;
+#[cfg(unix)]
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(unix)]
 use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
+#[cfg(unix)]
 use std::sync::{Arc, Mutex};
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
 use ados_mapping_pose::lidar_scan::LidarScan;
+#[cfg(unix)]
 use ados_mapping_pose::{diagonal_cov, se3, PoseEstimate, PoseProvider, PoseTrack};
+#[cfg(unix)]
 use ados_mapping_protocol::capture::{PoseSource, VioHealth};
+#[cfg(unix)]
 use ados_protocol::shutdown::Shutdown;
+#[cfg(unix)]
 use ados_protocol::simclock::wire::{Done, Tick, DONE_LEN, FLAG_LOCKSTEP};
+#[cfg(unix)]
 use ados_protocol::simclock::{Clock, SimFeed};
+#[cfg(unix)]
 use tokio::io::AsyncReadExt;
+#[cfg(unix)]
 use tokio::sync::mpsc;
 
 use super::*;
 
 const MS: u64 = 1_000_000;
 const PERIOD: u64 = 100 * MS;
+#[cfg(unix)]
 const GRANT: u64 = 20 * MS;
 
 // ---- the pure state ----
@@ -142,11 +156,13 @@ fn a_stamp_going_back_starts_over() {
 
 /// The agent's barrier as the simulator sees it: every connection is a
 /// participant holding each tick until it reports done past it.
+#[cfg(unix)]
 #[derive(Clone, Default)]
 struct FakeBarrier {
     parts: Arc<Mutex<BTreeMap<u64, Option<u64>>>>,
 }
 
+#[cfg(unix)]
 impl FakeBarrier {
     fn serve(&self, path: std::path::PathBuf) {
         let listener = tokio::net::UnixListener::bind(path).unwrap();
@@ -186,6 +202,7 @@ impl FakeBarrier {
 
 /// A pose provider matching each scan on a worker thread after `work`,
 /// with a two-scan queue that drops what does not fit (as the 3D one).
+#[cfg(unix)]
 struct SlowPose {
     track: Arc<PoseTrack>,
     tx: Mutex<SyncSender<u64>>,
@@ -194,6 +211,7 @@ struct SlowPose {
     produced: Arc<Mutex<Vec<(u64, u64)>>>,
 }
 
+#[cfg(unix)]
 impl SlowPose {
     fn new(clock: Clock, work: Duration) -> Arc<Self> {
         let (tx, rx) = sync_channel::<u64>(2);
@@ -226,6 +244,7 @@ impl SlowPose {
     }
 }
 
+#[cfg(unix)]
 impl PoseProvider for SlowPose {
     fn source(&self) -> PoseSource {
         PoseSource::Lidar
@@ -240,6 +259,7 @@ impl PoseProvider for SlowPose {
     }
 }
 
+#[cfg(unix)]
 fn scan(t_ns: u64) -> LidarScan {
     LidarScan {
         sensor_id: "lidar0".into(),
@@ -251,6 +271,7 @@ fn scan(t_ns: u64) -> LidarScan {
 }
 
 /// What one simulated run saw.
+#[cfg(unix)]
 struct Take {
     /// Scans the simulator emitted.
     emitted: u64,
@@ -267,6 +288,7 @@ struct Take {
 /// starts, as both drivers do), then on to `run_until` with it silent.
 /// Every tick waits for the barrier; a wait past 2 s (World Engine's
 /// participant timeout) fails the run.
+#[cfg(unix)]
 async fn simulate(
     feed: &SimFeed,
     barrier: &FakeBarrier,
@@ -329,6 +351,7 @@ async fn simulate(
 
 /// A lane on a sim clock fed by [`simulate`]; `lockstep` makes it a
 /// barrier participant.
+#[cfg(unix)]
 async fn run_take(
     lockstep: bool,
     work: Duration,
@@ -376,6 +399,7 @@ async fn run_take(
     (take, pose, barrier)
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn outside_the_barrier_a_max_speed_run_starves_the_odometry() {
     let (take, pose, _) = run_take(
@@ -401,6 +425,7 @@ async fn outside_the_barrier_a_max_speed_run_starves_the_odometry() {
     );
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn in_the_barrier_every_scan_is_matched_faster_than_real_time_and_the_lane_leaves_when_scans_stop(
 ) {

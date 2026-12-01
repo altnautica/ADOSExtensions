@@ -109,7 +109,7 @@ pub fn handler(api: DroneApi) -> ados_sdk::ToolHandler {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::api::tests::test_api;

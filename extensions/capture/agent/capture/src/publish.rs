@@ -7,16 +7,52 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+#[cfg(not(unix))]
+use self::no_bus::IpcBroadcast;
 use ados_mapping_protocol::capture::{
     CaptureStatus, KeyframeEnvelope, NodeEvent, CAPTURE_KEYFRAME_TOPIC, CAPTURE_STATE_TOPIC,
 };
 use ados_protocol::frame::{encode_frame, FrameError, PLUGIN_MAX_FRAME};
+#[cfg(unix)]
 use ados_protocol::ipc::IpcBroadcast;
 
 /// Per-client outbound queue depth. Keyframes are large and arrive at the
 /// selection rate (a few per second at most); 16 frames bounds memory while
 /// giving a transient stall room before the slow subscriber is pruned.
 const BUS_QUEUE_DEPTH: usize = 16;
+
+/// The private bus is a Unix-socket broadcast: on other hosts it cannot be
+/// bound, so no value of this stand-in exists.
+#[cfg(not(unix))]
+mod no_bus {
+    pub enum IpcBroadcast {}
+
+    impl IpcBroadcast {
+        pub async fn bind(
+            _path: &str,
+            _queue_depth: usize,
+            _keep_last: bool,
+            _inbound: Option<usize>,
+        ) -> std::io::Result<(Self, Option<()>)> {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "unix sockets are unavailable on this platform",
+            ))
+        }
+
+        pub async fn broadcast(&self, _frame: Box<[u8]>) {
+            match *self {}
+        }
+
+        pub async fn client_count(&self) -> usize {
+            match *self {}
+        }
+
+        pub fn dropped_clients(&self) -> u64 {
+            match *self {}
+        }
+    }
+}
 
 /// Encode an [`NodeEvent`] as a complete broadcast frame: a 4-byte big-endian
 /// length prefix followed by the msgpack body.
@@ -150,6 +186,7 @@ mod tests {
         assert_eq!(back, status);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_clone_publishes_on_the_same_bus() {
         use tokio::io::AsyncReadExt;

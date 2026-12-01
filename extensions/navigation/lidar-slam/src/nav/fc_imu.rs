@@ -579,6 +579,7 @@ mod tests {
     /// its clock for seconds: a 100 Hz stream then arrives at about 35 a
     /// wall second, and during a hold none arrives at all, yet the feed is
     /// steady. A stream that stops while sim time runs on still stalls.
+    #[cfg(unix)]
     #[test]
     fn on_sim_time_a_held_clock_is_no_stall_and_a_slow_run_no_starvation() {
         use ados_protocol::simclock::wire::{Tick, FLAG_LOCKSTEP};

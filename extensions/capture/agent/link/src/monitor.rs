@@ -206,9 +206,13 @@ mod tests {
     use crate::control::tests::capturing_status;
     use crate::forward::ForwardStatus;
     use ados_mapping_protocol::capture::CAPTURE_KEYFRAME_TOPIC;
+    #[cfg(unix)]
     use ados_mapping_transport::host::to_json;
+    #[cfg(unix)]
     use ados_mapping_transport::testing::FakeHost;
+    #[cfg(unix)]
     use tokio::io::AsyncWriteExt;
+    #[cfg(unix)]
     use tokio::net::UnixListener;
 
     fn state_frame() -> Vec<u8> {
@@ -245,6 +249,7 @@ mod tests {
     /// End to end: a capture state on the bus is published as
     /// `plugin.capture.state` (its `state` the field Navigation reads) and
     /// reaches the `status` channel.
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_bus_capture_state_is_shared_and_reaches_the_status() {
         let dir = tempfile::tempdir().unwrap();

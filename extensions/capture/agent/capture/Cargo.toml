@@ -48,13 +48,15 @@ anyhow = { workspace = true }
 async-trait = { workspace = true }
 tokio = { workspace = true }
 parking_lot = { workspace = true }
-# CLOCK_MONOTONIC, the host_monotonic timebase keyframes are stamped on.
-nix = { version = "0.29", default-features = false, features = ["time"] }
 # Encode a selected keyframe's raw frame to JPEG before it ships to the compute
 # node (a reconstructor ingests compressed images, never raw planes).
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 # The session's planar scans as a zstd (level 3) polar stream.
 zstd = "0.13"
+
+[target.'cfg(unix)'.dependencies]
+# CLOCK_MONOTONIC, the host_monotonic timebase keyframes are stamped on.
+nix = { version = "0.29", default-features = false, features = ["time"] }
 
 [dev-dependencies]
 ados-mapping-pose = { workspace = true, features = ["testing"] }

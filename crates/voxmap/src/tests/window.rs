@@ -1,5 +1,8 @@
 use super::{map64, SEC};
-use crate::{Pose, VoxTier, VoxelState, VOX_OCCUPIED, VOX_UNKNOWN};
+#[cfg(unix)]
+use crate::{Pose, VoxTier, VOX_OCCUPIED};
+use crate::{VoxelState, VOX_UNKNOWN};
+#[cfg(unix)]
 use ados_protocol::voxmap::{ReadStatus, VoxSnapshot, VoxmapReader, VoxmapWriter};
 
 const O: [f32; 3] = [0.07, 0.07, 0.07];
@@ -61,6 +64,7 @@ fn recentre_waits_for_the_slack() {
 /// What a reader copies off the seam is the map in window order: each
 /// voxel's class and decimetre distance at `x + nx * (y + ny * z)` from the
 /// published origin, with the ring offset unrolled.
+#[cfg(unix)]
 #[test]
 fn the_seam_carries_the_window_in_order() {
     let mut m = map64();

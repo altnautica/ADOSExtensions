@@ -12,15 +12,21 @@
 //! of at least [`HEALTHY_RUN`].
 
 use std::path::{Path, PathBuf};
-use std::process::{ExitStatus, Stdio};
+use std::process::ExitStatus;
+#[cfg(unix)]
+use std::process::Stdio;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ados_mapping_protocol::capture::{PoseSource, VioHealth};
+#[cfg(unix)]
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
+#[cfg(unix)]
 use tokio::net::unix::OwnedWriteHalf;
+#[cfg(unix)]
 use tokio::net::UnixListener;
+#[cfg(unix)]
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
@@ -39,6 +45,7 @@ pub const INIT_POSES: u32 = 3;
 pub const DEGENERATE_RATIO: f64 = 0.05;
 
 /// How long the result reader may keep draining after the child exits.
+#[cfg(unix)]
 const DRAIN: Duration = Duration::from_secs(1);
 
 /// The child's launch and the extrinsics its output is mapped with.
@@ -190,6 +197,7 @@ async fn idle(rx: &mut mpsc::Receiver<Vec<u8>>, backoff: Duration) {
     }
 }
 
+#[cfg(unix)]
 async fn read_results(rd: impl AsyncRead + Unpin, track: Arc<PoseTrack>, t_body_lidar: [f64; 16]) {
     let mut lines = BufReader::new(rd).lines();
     let mut seen = 0u32;
@@ -200,6 +208,7 @@ async fn read_results(rd: impl AsyncRead + Unpin, track: Arc<PoseTrack>, t_body_
     }
 }
 
+#[cfg(unix)]
 async fn log_lines(out: impl AsyncRead + Unpin) {
     let mut lines = BufReader::new(out).lines();
     while let Ok(Some(line)) = lines.next_line().await {
@@ -207,6 +216,7 @@ async fn log_lines(out: impl AsyncRead + Unpin) {
     }
 }
 
+#[cfg(unix)]
 async fn send(conn: &mut Option<OwnedWriteHalf>, msg: &[u8]) -> bool {
     let Some(w) = conn.as_mut() else { return true };
     if let Err(e) = w.write_all(msg).await {
@@ -217,6 +227,7 @@ async fn send(conn: &mut Option<OwnedWriteHalf>, msg: &[u8]) -> bool {
     true
 }
 
+#[cfg(unix)]
 async fn run_once(
     spec: &ChildSpec,
     python: &Path,
@@ -282,4 +293,18 @@ async fn run_once(
     out_log.abort();
     err_log.abort();
     status
+}
+
+/// The child talks over a Unix socket, so it cannot run on this host.
+#[cfg(not(unix))]
+async fn run_once(
+    _spec: &ChildSpec,
+    _python: &Path,
+    _rx: &mut mpsc::Receiver<Vec<u8>>,
+    _track: &Arc<PoseTrack>,
+) -> std::io::Result<ExitStatus> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "unix sockets are unavailable on this platform",
+    ))
 }

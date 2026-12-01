@@ -89,7 +89,9 @@ pub use offload_client::stream_offload_detections;
 pub use offload_orchestrator::{
     run_offload_orchestrator, DetectionTee, NodeEndpoint, OrchestratorConfig,
 };
-pub use unix_http::{serve_unix, UnixPeer};
+#[cfg(unix)]
+pub use unix_http::serve_unix;
+pub use unix_http::UnixPeer;
 pub use wfb_relay::{AuxLane, WfbRelayBearer, WFB_MAX_DATAGRAM};
 pub use world_stream::{world_ws_path, world_ws_router, WorldBroadcaster, WORLD_WS_ROUTE};
 

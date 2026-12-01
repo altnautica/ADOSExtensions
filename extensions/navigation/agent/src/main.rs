@@ -11,6 +11,7 @@ use ados_sdk::{run_plugin, RunnerError};
 use navigation::pipeline::NavigationPlugin;
 
 /// Resolve when the host asks the process to stop.
+#[cfg(unix)]
 async fn shutdown_signal() {
     use tokio::signal::unix::{signal, SignalKind};
     let mut term = signal(SignalKind::terminate()).expect("install SIGTERM handler");
@@ -19,6 +20,14 @@ async fn shutdown_signal() {
         _ = term.recv() => {}
         _ = int.recv() => {}
     }
+}
+
+/// Resolve on Ctrl-C (non-unix development hosts).
+#[cfg(not(unix))]
+async fn shutdown_signal() {
+    tokio::signal::ctrl_c()
+        .await
+        .expect("install Ctrl-C handler");
 }
 
 #[tokio::main]

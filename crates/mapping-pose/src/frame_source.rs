@@ -300,6 +300,7 @@ mod tests {
         assert!(s.next().await.is_none(), "exhausted");
     }
 
+    #[cfg(unix)]
     #[test]
     fn monotonic_stamp_maps_to_unix_now_minus_its_age() {
         let now = std::time::SystemTime::now()

@@ -15,6 +15,7 @@
 //! run is current.
 
 use std::collections::HashSet;
+#[cfg(unix)]
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -333,6 +334,7 @@ async fn subscribe_feeds(ctx: &PluginContext, feeds: &Feeds, done: &mut [bool; 2
 
 /// Bind the plugin's HTTP socket and serve the routes until `cancel`; a host
 /// that set no socket (no `agent.http`) serves none.
+#[cfg(unix)]
 fn serve_http(
     ctx: &PluginContext,
     shared: Arc<Shared>,
@@ -355,6 +357,17 @@ fn serve_http(
         ados_mapping_transport::serve_unix(listener, router, async move { cancel.wait().await })
             .await
     }))
+}
+
+/// The plugin's HTTP socket is a Unix socket: none is served on this host.
+#[cfg(not(unix))]
+fn serve_http(
+    _ctx: &PluginContext,
+    _shared: Arc<Shared>,
+    _cancel: Shutdown,
+) -> Option<JoinHandle<()>> {
+    tracing::warn!("navigation_http_unavailable: unix sockets are unavailable on this platform");
+    None
 }
 
 /// Run the service until `cancel` fires. See the module docs.

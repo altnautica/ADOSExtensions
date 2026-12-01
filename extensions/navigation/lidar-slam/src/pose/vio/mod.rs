@@ -27,7 +27,7 @@ pub mod wire;
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests_run;
 
 use std::path::PathBuf;

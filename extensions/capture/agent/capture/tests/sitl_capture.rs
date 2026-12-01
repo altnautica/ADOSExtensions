@@ -1,3 +1,4 @@
+#![cfg(unix)]
 //! SITL capture: the real capture loop records a session from synthetic
 //! framebus frames (two triggered cameras on simulation time) and sensor-bus
 //! IMU, trigger and clock frames, and the session validates with the contract

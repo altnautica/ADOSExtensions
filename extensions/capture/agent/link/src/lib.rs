@@ -32,7 +32,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ados_mapping_protocol::paths;
-use ados_mapping_transport::{serve_unix, BulkConfig};
+#[cfg(unix)]
+use ados_mapping_transport::serve_unix;
+use ados_mapping_transport::BulkConfig;
 use ados_sdk::{ClientError, Plugin, PluginContext};
 use capture_service::{BUS_SOCKET, CONTROL_SOCKET, PLUGIN_ID};
 use parking_lot::Mutex;
@@ -90,11 +92,13 @@ pub(crate) async fn sleep_or_shutdown(
 }
 
 /// Resolve once shutdown is signalled (or its sender is gone).
+#[cfg(unix)]
 async fn stopped(mut shutdown: watch::Receiver<bool>) {
     let _ = shutdown.wait_for(|stop| *stop).await;
 }
 
 /// Resolve on SIGTERM or SIGINT.
+#[cfg(unix)]
 pub async fn shutdown_signal() {
     use tokio::signal::unix::{signal, SignalKind};
     let (Ok(mut term), Ok(mut int)) = (
@@ -110,7 +114,14 @@ pub async fn shutdown_signal() {
     }
 }
 
+/// Resolve on Ctrl-C (non-unix development hosts).
+#[cfg(not(unix))]
+pub async fn shutdown_signal() {
+    let _ = tokio::signal::ctrl_c().await;
+}
+
 /// Bind the plugin's HTTP socket and serve `router` on it until shutdown.
+#[cfg(unix)]
 fn serve_http(
     router: axum::Router,
     shutdown: watch::Receiver<bool>,
@@ -126,6 +137,18 @@ fn serve_http(
         router,
         stopped(shutdown),
     )))
+}
+
+/// The plugin's HTTP socket is a Unix socket: unavailable on this host.
+#[cfg(not(unix))]
+fn serve_http(
+    _router: axum::Router,
+    _shutdown: watch::Receiver<bool>,
+) -> std::io::Result<JoinHandle<()>> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "unix sockets are unavailable on this platform",
+    ))
 }
 
 /// The plugin: starts the mode's tasks on `on_start`, stops them on `on_stop`.

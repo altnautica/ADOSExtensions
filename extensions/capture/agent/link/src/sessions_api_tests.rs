@@ -142,6 +142,7 @@ async fn delete_needs_a_commit_or_force_and_never_touches_a_recording() {
     assert_eq!(body["error"], "E_UNKNOWN_SESSION");
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_crashed_session_is_listed_failed_refused_for_upload_and_deletable_with_force() {
     use crate::control::tests::fake_control_socket;

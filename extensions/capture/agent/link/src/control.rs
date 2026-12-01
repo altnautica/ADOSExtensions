@@ -12,11 +12,11 @@ use std::time::Duration;
 use ados_mapping_protocol::capture::CaptureStatus;
 use ados_mapping_protocol::capture_ctl::{self, CtlReply, CtlRequest, CONTROL_REQUEST_TIMEOUT_MS};
 use ados_mapping_transport::reply::{codes, ApiError};
+use ados_protocol::local_socket::UnixStream;
 use axum::http::StatusCode;
 use serde_json::Value;
 use thiserror::Error;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
 
 /// A bounded per-request timeout so a wedged capture service cannot hang the
 /// route's connection; a local reply is near-instant and an exposure apply
@@ -43,13 +43,16 @@ pub enum ControlError {
 }
 
 impl ControlError {
-    /// Nothing is listening: the service is not running.
+    /// Nothing is listening: the service is not running (on a host without
+    /// Unix sockets it cannot be).
     pub fn not_running(&self) -> bool {
         matches!(
             self,
             Self::Io(e) if matches!(
                 e.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+                std::io::ErrorKind::NotFound
+                    | std::io::ErrorKind::ConnectionRefused
+                    | std::io::ErrorKind::Unsupported
             )
         )
     }
@@ -175,9 +178,13 @@ impl From<ControlError> for ApiError {
 pub mod tests {
     use super::*;
     use ados_mapping_protocol::capture::{CaptureState, PoseSource, VioHealth};
+    #[cfg(unix)]
     use parking_lot::Mutex;
+    #[cfg(unix)]
     use std::path::Path;
+    #[cfg(unix)]
     use std::sync::Arc;
+    #[cfg(unix)]
     use tokio::net::UnixListener;
 
     #[test]
@@ -217,6 +224,7 @@ pub mod tests {
 
     /// A stand-in control server: answers every request with `answer` and
     /// records the request lines.
+    #[cfg(unix)]
     pub fn fake_control_socket(
         path: &Path,
         answer: impl Fn(CtlRequest) -> CtlReply + Send + Sync + 'static,
@@ -245,6 +253,7 @@ pub mod tests {
 
     /// A control server that answers `status` with `status` and every other
     /// request with `ok` and a null result.
+    #[cfg(unix)]
     pub fn fake_status_socket(path: &Path, status: CaptureStatus) -> Arc<Mutex<Vec<String>>> {
         fake_control_socket(path, move |req| match req {
             CtlRequest::Status => CtlReply::ok(&status),
@@ -252,6 +261,7 @@ pub mod tests {
         })
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_request_carries_its_cmd_and_reads_the_result() {
         let dir = tempfile::tempdir().unwrap();
@@ -263,6 +273,7 @@ pub mod tests {
         assert_eq!(recorded.lock()[0], r#"{"cmd":"status"}"#);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_refusal_carries_its_code() {
         let dir = tempfile::tempdir().unwrap();

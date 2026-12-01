@@ -2,6 +2,7 @@
 //! group's tests share.
 
 use super::*;
+#[cfg(unix)]
 use crate::control::tests::{capturing_status, fake_status_socket};
 use crate::forward::ForwardStatus;
 use crate::upload::RootFn;
@@ -87,6 +88,7 @@ async fn readiness_reports_idle_when_the_service_is_down() {
     assert!(body["camera_count"].is_null());
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn readiness_reads_the_live_session_the_provider_and_the_forwarders_node() {
     let dir = tempfile::tempdir().unwrap();

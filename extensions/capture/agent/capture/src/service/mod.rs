@@ -355,7 +355,7 @@ pub async fn run_capture_loop(deps: LoopDeps, cancel: Shutdown) {
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests_timebase;
 
 /// A session being finished on a blocking thread; its id stays reported in
