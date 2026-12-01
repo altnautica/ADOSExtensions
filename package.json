@@ -22,7 +22,7 @@
     "test:mapping-ui": "pnpm --filter ./packages/mapping-ui test",
     "test:plugin-sdk": "pnpm --filter @altnautica/plugin-sdk test",
     "test:scripts": "node scripts/lint-manifest.mjs --self-test",
-    "test": "pnpm test:scripts && pnpm -r --filter './packages/*' --filter './extensions/*/gcs' test"
+    "test": "pnpm test:scripts && pnpm -r --filter \"./packages/*\" --filter \"./extensions/*/gcs\" test"
   },
   "devDependencies": {
     "ajv": "^8.17.1",

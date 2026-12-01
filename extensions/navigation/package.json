@@ -6,6 +6,6 @@
   "scripts": {
     "build": "pnpm -C gcs build",
     "test": "pnpm -C gcs test",
-    "pack": "../../scripts/pack.sh navigation"
+    "pack": "bash ../../scripts/pack.sh navigation"
   }
 }
