@@ -159,7 +159,8 @@ pub(crate) mod acl {
     use windows_sys::core::PWSTR;
     use windows_sys::Win32::Foundation::{LocalFree, ERROR_SUCCESS};
     use windows_sys::Win32::Security::Authorization::{
-        ConvertSecurityDescriptorToStringSecurityDescriptorW, GetNamedSecurityInfoW,
+        ConvertSecurityDescriptorToStringSecurityDescriptorW,
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW,
         SDDL_REVISION_1, SE_FILE_OBJECT,
     };
     use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
@@ -180,26 +181,56 @@ pub(crate) mod acl {
                 &mut sd,
             );
             assert_eq!(rc, ERROR_SUCCESS, "GetNamedSecurityInfoW");
-            let mut s: PWSTR = null_mut();
-            let ok = ConvertSecurityDescriptorToStringSecurityDescriptorW(
-                sd,
-                SDDL_REVISION_1,
-                DACL_SECURITY_INFORMATION,
-                &mut s,
-                null_mut(),
-            );
-            LocalFree(sd);
-            assert_ne!(
-                ok, 0,
-                "ConvertSecurityDescriptorToStringSecurityDescriptorW"
-            );
-            super::win::take_wide(s)
+            dacl_sddl(sd)
         }
     }
 
+    /// The DACL of `sd` as SDDL; frees `sd`.
+    ///
+    /// # Safety
+    /// `sd` is a security descriptor allocated by the system with `LocalAlloc`.
+    unsafe fn dacl_sddl(sd: PSECURITY_DESCRIPTOR) -> String {
+        let mut s: PWSTR = null_mut();
+        let ok = ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            sd,
+            SDDL_REVISION_1,
+            DACL_SECURITY_INFORMATION,
+            &mut s,
+            null_mut(),
+        );
+        LocalFree(sd);
+        assert_ne!(
+            ok, 0,
+            "ConvertSecurityDescriptorToStringSecurityDescriptorW"
+        );
+        super::win::take_wide(s)
+    }
+
     /// The single entry the DACL must hold: the current user, full access.
+    ///
+    /// Written as SDDL and read back through the same conversion as
+    /// [`read_dacl`], because SDDL output abbreviates well-known accounts:
+    /// the built-in Administrator (RID 500, the CI runner's account) reads
+    /// as `LA`, not as its SID.
     pub(crate) fn owner_ace() -> String {
-        format!("(A;;FA;;;{})", super::win::current_user_sid().unwrap())
+        let sid = super::win::current_user_sid().unwrap();
+        let text = super::win::wide(std::ffi::OsStr::new(&format!("D:P(A;;FA;;;{sid})")));
+        // SAFETY: the descriptor the conversion allocates is freed by `dacl_sddl`.
+        let sddl = unsafe {
+            let mut sd: PSECURITY_DESCRIPTOR = null_mut();
+            let ok = ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                text.as_ptr(),
+                SDDL_REVISION_1,
+                &mut sd,
+                null_mut(),
+            );
+            assert_ne!(
+                ok, 0,
+                "ConvertStringSecurityDescriptorToSecurityDescriptorW"
+            );
+            dacl_sddl(sd)
+        };
+        sddl[sddl.find('(').unwrap_or(0)..].to_string()
     }
 }
 

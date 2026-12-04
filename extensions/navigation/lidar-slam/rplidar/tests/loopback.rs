@@ -182,8 +182,11 @@ fn streams_complete_revolutions_with_monotonic_timestamps() {
     for w in scans.windows(2) {
         assert!(w[0].t_ns < w[1].t_ns, "{} !< {}", w[0].t_ns, w[1].t_ns);
         let period = w[1].t_ns - w[0].t_ns;
+        // Ten 10 ms sleeps per revolution: about 100 ms on Linux, several
+        // times that on a loaded Windows runner, whose sleeps round up to the
+        // system timer tick. The bound only rules out a stalled stream.
         assert!(
-            (40_000_000..400_000_000).contains(&period),
+            (40_000_000..1_000_000_000).contains(&period),
             "period {period} ns"
         );
     }

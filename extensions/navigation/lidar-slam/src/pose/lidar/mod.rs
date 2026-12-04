@@ -30,7 +30,9 @@ pub mod wire;
 
 #[cfg(test)]
 mod tests;
-#[cfg(all(test, unix))]
+// The runtime resolver's checks assume a Linux install tree: macOS temp dirs
+// sit behind the `/var` -> `/private/var` symlink and under a non-root owner.
+#[cfg(all(test, target_os = "linux"))]
 mod tests_runtime;
 #[cfg(all(test, unix))]
 mod tests_setup;

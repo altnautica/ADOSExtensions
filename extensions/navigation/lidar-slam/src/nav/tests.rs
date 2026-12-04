@@ -920,7 +920,7 @@ fn scans_build_the_live_map_and_the_status_reports_it() {
 
 /// `memory_used_mb` is the navigation process's resident memory, read from
 /// `/proc/self/status`; a status without `VmRSS` reads null, never 0.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn the_status_reports_the_resident_memory_or_null() {
     let status = "Name:\tnavigation-lida
