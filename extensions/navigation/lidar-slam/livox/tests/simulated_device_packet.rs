@@ -22,7 +22,10 @@ fn the_simulators_point_packet_decodes() {
     let h = pkt.header;
     assert_eq!(h.data_type, DataType::CartesianHigh);
     assert_eq!(h.time_type, TimeType::PowerOn);
-    assert_eq!((h.dot_num, h.udp_cnt, h.timestamp_ns), (3, 7, 1_000_000_000));
+    assert_eq!(
+        (h.dot_num, h.udp_cnt, h.timestamp_ns),
+        (3, 7, 1_000_000_000)
+    );
     assert_eq!(pkt.crc_status(), CrcStatus::Valid);
     let pts: Vec<_> = pkt.points().collect();
     assert_eq!(pts.len(), 3);
