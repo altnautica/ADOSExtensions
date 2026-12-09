@@ -57,7 +57,7 @@ dependencies = [
 
 [[package]]
 name = "ados-config"
-version = "0.124.36"
+version = "0.124.38"
 dependencies = [
  "ados-macpin",
  "ados-protocol",
@@ -179,16 +179,17 @@ dependencies = [
 
 [[package]]
 name = "ados-proc"
-version = "0.124.36"
+version = "0.124.38"
 dependencies = [
  "nix 0.29.0",
  "tokio",
  "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "ados-protocol"
-version = "0.124.36"
+version = "0.124.38"
 dependencies = [
  "base64 0.23.1",
  "blake2",
@@ -232,7 +233,7 @@ dependencies = [
 
 [[package]]
 name = "ados-sdk"
-version = "0.124.36"
+version = "0.124.38"
 dependencies = [
  "ados-protocol",
  "async-trait",
@@ -249,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "ados-sensorbus"
-version = "0.124.36"
+version = "0.124.38"
 dependencies = [
  "ados-protocol",
  "bytes",
@@ -269,7 +270,7 @@ dependencies = [
 
 [[package]]
 name = "ados-time"
-version = "0.124.36"
+version = "0.124.38"
 dependencies = [
  "ados-config",
  "ados-protocol",
@@ -279,14 +280,14 @@ dependencies = [
 
 [[package]]
 name = "ados-vision"
-version = "0.124.36"
+version = "0.124.38"
 dependencies = [
  "ados-protocol",
 ]
 
 [[package]]
 name = "ados-vision-engine"
-version = "0.124.36"
+version = "0.124.38"
 dependencies = [
  "ados-config",
  "ados-proc",
@@ -6645,9 +6646,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.150"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
