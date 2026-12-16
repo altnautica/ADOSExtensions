@@ -61,10 +61,8 @@ fn the_wfb_relay_bearer_reports_that_it_cannot_carry_keyframes() {
     // the surface must say so instead of reporting a working bearer.
     assert!(!bearer_carries_keyframes("wfb-relay"));
     assert!(bearer_keyframe_degraded_reason("wfb-relay").is_some());
-    for bearer in ["direct-lan", "cloud"] {
-        assert!(bearer_carries_keyframes(bearer));
-        assert_eq!(bearer_keyframe_degraded_reason(bearer), None);
-    }
+    assert!(bearer_carries_keyframes("direct-lan"));
+    assert_eq!(bearer_keyframe_degraded_reason("direct-lan"), None);
 }
 
 #[test]

@@ -12,7 +12,7 @@
 //!
 //! Heavy payloads ride the stream lane; these topics carry small descriptors
 //! only. The envelope is transport-agnostic: the identical struct travels on any
-//! bearer (direct LAN, the WFB relay, or the cloud relay), so no transport
+//! bearer (direct LAN or the WFB relay), so no transport
 //! strings are baked in. It is also tier-aware: a light descriptor (pose plus a
 //! thumbnail or an occupancy slice) is small enough for an in-flight relay link,
 //! while a full keyframe (full-resolution image bytes plus the IMU window) is a
@@ -62,7 +62,7 @@ pub const RECONSTRUCT_LIVE_OCCUPANCY_TOPIC: &str = "reconstruct.live.occupancy";
 pub const RECONSTRUCT_LIVE_POINTCLOUD_TOPIC: &str = "reconstruct.live.pointcloud";
 
 /// Whether a bearer can carry a full keyframe, from the bearer name the
-/// forwarder already reports (`direct-lan` / `wfb-relay` / `cloud`).
+/// forwarder already reports (`direct-lan` / `wfb-relay`).
 ///
 /// This is a pure property of the bearer, not a runtime measurement: the WFB
 /// relay's datagram ceiling is 1300 bytes against a multi-MB JPEG keyframe, so
@@ -96,7 +96,7 @@ pub const FORWARD_STATUS_VERSION: u16 = 1;
 /// drone. Only the forwarder knows these (the capture service never sees the
 /// bearer ladder), so they are folded into the capture state the extension
 /// publishes. The bearer is already in the GCS vocabulary (`direct-lan` /
-/// `wfb-relay` / `cloud`); every field is optional so a forwarder with no
+/// `wfb-relay`); every field is optional so a forwarder with no
 /// resolved node reports an honest "nothing yet".
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -110,7 +110,7 @@ pub struct KeyframeForwardStatus {
     #[serde(default)]
     pub compute_node_id: Option<String>,
     /// The bearer currently carrying the stream, in the GCS vocabulary
-    /// (`direct-lan` / `wfb-relay` / `cloud`), or `None` before anything has been
+    /// (`direct-lan` / `wfb-relay`), or `None` before anything has been
     /// forwarded this run.
     #[serde(default)]
     pub bearer: Option<String>,

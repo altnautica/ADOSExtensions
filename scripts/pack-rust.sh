@@ -246,8 +246,6 @@ stage = Path(sys.argv[4])
 # PAYLOAD_MAX_BYTES) and src/download.rs (HOST_SUFFIXES).
 PAYLOAD_MAX_BYTES = 1024 * 1024 * 1024
 HOST_SUFFIXES = (
-    ".convex.cloud",
-    ".convex.altnautica.com",
     "github.com",
     "objects.githubusercontent.com",
     "release-assets.githubusercontent.com",

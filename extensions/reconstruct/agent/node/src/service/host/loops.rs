@@ -1,5 +1,5 @@
-//! The host-service background loops: retention, compute status, the cloud
-//! job mirror and the node event receiver.
+//! The host-service background loops: retention, compute status and the
+//! node event receiver.
 
 use super::*;
 /// Periodically reclaim terminal jobs older than the retention window.
@@ -54,58 +54,6 @@ pub(super) async fn heartbeat_loop(
                 }
             }
             Err(e) => tracing::warn!(error = %e, "status telemetry encode failed"),
-        }
-    }
-}
-
-/// Every [`JOBS_SYNC_INTERVAL`], put each reconstruct-job record that is new or
-/// changed since the cloud last accepted it (collection `jobs`, key = job id,
-/// subject = the capturing drone). A put the cloud did not accept (the relay is
-/// down on an unpaired or offline node) is logged at debug and retried on the
-/// next tick.
-pub(super) async fn jobs_sync_loop(
-    state: Arc<Mutex<Engine>>,
-    ctx: PluginContext,
-    compute_node_id: String,
-) {
-    let mut sync = JobsCloudSync::new();
-    loop {
-        tokio::time::sleep(JOBS_SYNC_INTERVAL).await;
-        let jobs = {
-            let engine = state.lock().await;
-            build_cloud_jobs(engine.scheduler().store())
-        };
-        let jobs = match jobs {
-            Ok(jobs) => jobs,
-            Err(e) => {
-                tracing::warn!(error = %e, "compute jobs snapshot failed");
-                continue;
-            }
-        };
-        for record in sync.pending(&jobs, &compute_node_id) {
-            let data = match rmpv::ext::to_value(&record.data) {
-                Ok(v) => v,
-                Err(e) => {
-                    tracing::warn!(job = %record.key, error = %e, "job record encode failed");
-                    continue;
-                }
-            };
-            match ctx
-                .cloud
-                .put_record(JOBS_COLLECTION, &record.key, data, Some(&record.device_id))
-                .await
-            {
-                Ok(reply) if put_accepted(&reply) => {
-                    tracing::debug!(job = %record.key, "job record synced to cloud");
-                    sync.mark_synced(record);
-                }
-                Ok(reply) => {
-                    tracing::debug!(job = %record.key, reply = %reply, "job record not accepted; retrying next tick")
-                }
-                Err(e) => {
-                    tracing::debug!(job = %record.key, error = %e, "job record put failed; retrying next tick")
-                }
-            }
         }
     }
 }

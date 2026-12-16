@@ -55,8 +55,6 @@ pub trait Host: Send + Sync + 'static {
         topic: &str,
         callback: EventCallback,
     ) -> Result<(), ClientError>;
-    /// `cloud.publish` (cap `cloud.publish`); the reply map as the host sent it.
-    async fn cloud_publish(&self, stream: &str, payload: &[u8]) -> Result<Value, ClientError>;
     /// `radio.aux_stream.open` (cap `radio.aux_stream`).
     async fn aux_open(&self) -> Result<Value, ClientError>;
     /// `radio.aux_stream.send` (cap `radio.aux_stream`).
@@ -145,10 +143,6 @@ impl Host for PluginContext {
             }
         });
         self.events.subscribe(topic, cb).await.map(|_| ())
-    }
-
-    async fn cloud_publish(&self, stream: &str, payload: &[u8]) -> Result<Value, ClientError> {
-        self.cloud.publish(stream, payload).await
     }
 
     async fn aux_open(&self) -> Result<Value, ClientError> {

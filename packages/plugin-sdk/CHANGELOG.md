@@ -2,6 +2,12 @@
 
 All notable changes to `@altnautica/plugin-sdk`.
 
+## Unreleased
+
+- Breaking: `ctx.records` / `host.records` and the `PluginRecord`,
+  `PluginRecordListOptions` and `PluginRecordsApi` types are removed, with
+  the `cloud.records` capability.
+
 ## 2.0.0
 
 - The manifest types are generated from the agent's manifest JSON Schema

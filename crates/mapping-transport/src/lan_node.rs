@@ -2,7 +2,7 @@
 //! held to the LAN.
 //!
 //! Session data and reconstruction requests go straight to the node over the
-//! local network, never over the radio relay or the cloud lane. The node comes
+//! local network, never over the radio relay. The node comes
 //! from [`compute_node::resolve`] (the pinned address, else mDNS). Its host is
 //! resolved once here; it is accepted only when every address it resolves to
 //! is a LAN address (RFC 1918, IPv4 link-local, loopback, IPv6 unique-local

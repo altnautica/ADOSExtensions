@@ -14,7 +14,6 @@
         "button.subscribe",
         "camera.control.write",
         "capture.storage.write",
-        "cloud.publish",
         "display.oled.page",
         "event.publish",
         "event.subscribe",
@@ -162,7 +161,6 @@
       ],
       "permissions": [
         "capture.storage.write",
-        "cloud.records",
         "event.subscribe",
         "hardware.gpu",
         "mcp.expose",

@@ -33,8 +33,8 @@ impl TransportError {
     /// carrier failure (unreachable, timed out, a 5xx) is retriable: the ladder
     /// falls over to the next bearer. A client error (a 4xx — the event itself
     /// is malformed or too large) is NOT retriable: every bearer would reject
-    /// the same payload, so the ladder returns it instead of burning down to the
-    /// cloud lane on every send. An encode failure is the local event's fault,
+    /// the same payload, so the ladder returns it instead of burning down the
+    /// whole ladder on every send. An encode failure is the local event's fault,
     /// never retriable.
     pub fn is_retriable(&self) -> bool {
         match self {
@@ -45,8 +45,8 @@ impl TransportError {
             // PayloadTooLarge is a PER-BEARER capacity limit (the ~1.3 KB WFB
             // datagram cap), NOT an event-validity error: a downstream bearer
             // with more capacity may still carry it, so retry. Each bearer
-            // rejects by its own ceiling (WFB declines a keyframe, the cloud lane
-            // accepts a descriptor but declines a multi-MB keyframe), and when no
+            // rejects by its own ceiling (WFB declines a keyframe a LAN bearer
+            // carries), and when no
             // bearer's ceiling fits the ladder ends in NoBearer.
             TransportError::PayloadTooLarge(_)
             | TransportError::Closed

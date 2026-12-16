@@ -6,7 +6,7 @@ description: "Record capture sessions on a drone or Visor and hand them to a rec
 description_long: |
   A drone or a Visor records capture sessions (every enabled camera, IMU, GNSS, LiDAR from the Navigation extension, and the pose the session is tagged with) and selects pose-tagged keyframes from one camera up to an all-sides rig. Sessions upload to a reconstruction node on the same network, resumably and checksum-verified, and the operator starts a reconstruction from the same page.
 
-  Keyframes ride the local network first, fall back to the radio link's auxiliary stream through a ground station, then to the cloud relay. The ground station relays the radio lane onto the local network when no shared network reaches the drone.
+  Keyframes ride the local network first, fall back to the radio link's auxiliary stream through a ground station. The ground station relays the radio lane onto the local network when no shared network reaches the drone.
 
   A session is posed by the Navigation extension's pose when it runs, and by the flight controller's EKF otherwise.
 features:
@@ -15,7 +15,7 @@ features:
   - "Quality chips, coverage and a verdict on whether the session is enough to reconstruct"
   - "Resumable session upload to a reconstruction node with checksum verification"
   - "Rig calibration on a Visor"
-  - "LAN, radio-relay and cloud bearers with automatic failover"
+  - "LAN and radio-relay bearers with automatic failover"
 hardware_requirements:
   cameras: "Any camera the vision engine publishes frames for"
   optional:
@@ -116,7 +116,7 @@ agent:
       size_bytes: 1
   permissions:
     # link: the state publish and status telemetry, the relay lane, the LAN
-    # bearer and the cloud bearer, Navigation's map status (placement), MCP
+    # bearer, Navigation's map status (placement), MCP
     # tools, the WHEP preview relay and the rig write relay.
     # capture service: engine frames, the sensor bus, session storage, the FC
     # EKF messages, the onboard display page, front-panel buttons, the
@@ -132,7 +132,6 @@ agent:
     - id: vision.frame.read
     - id: radio.aux_stream
     - id: network.outbound
-    - id: cloud.publish
     - id: sensor.stream.read
     - id: capture.storage.write
     - id: mavlink.read

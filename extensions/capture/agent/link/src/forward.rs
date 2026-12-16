@@ -4,7 +4,7 @@
 //! onto its private bus (`capture.sock`, one length-prefixed framed
 //! [`NodeEvent`] per broadcast). This loop is their egress: it subscribes to
 //! the bus and forwards every event over the bearer ladder, direct LAN first,
-//! then the WFB relay for the field, then the plugin's cloud stream.
+//! then the WFB relay for the field.
 //!
 //! The compute node is the pinned `capture.compute_node_addr` when set, else a
 //! compute node's job-API advert found over mDNS, preferring one that issued
@@ -42,7 +42,7 @@ use crate::sleep_or_shutdown;
 use ados_mapping_transport::compute_node;
 use ados_mapping_transport::credentials::{CredentialStore, CAPTURE_INGEST_LANE};
 use ados_mapping_transport::host::{config_bool, node_info, Host};
-use ados_mapping_transport::sdk::{CloudPublishBearer, SdkAuxLane};
+use ados_mapping_transport::sdk::SdkAuxLane;
 
 /// Backoff before reconnecting the bus after an EOF / read error.
 const RECONNECT_DELAY: Duration = Duration::from_secs(2);
@@ -88,10 +88,9 @@ pub fn now_ms() -> i64 {
 fn bearer_label(kind: BearerKind) -> &'static str {
     match kind {
         // Loopback is the same-host LAN-direct case; the live ladder only ever
-        // carries over DirectLan / WfbRelay / Cloud on real hardware.
+        // carries over DirectLan / WfbRelay on real hardware.
         BearerKind::DirectLan | BearerKind::Loopback => "direct-lan",
         BearerKind::WfbRelay => "wfb-relay",
-        BearerKind::Cloud => "cloud",
     }
 }
 
@@ -175,9 +174,6 @@ impl Forwarder {
     /// is not ready (`node.info`).
     pub async fn run(self, mut shutdown: watch::Receiver<bool>) {
         tracing::info!("capture forwarder starting");
-        // One cloud rung for the whole run, so its relay-down back-off survives
-        // ladder rebuilds.
-        let cloud = CloudPublishBearer::new(self.host.clone());
         let mut was_enabled = false;
         loop {
             if *shutdown.borrow() {
@@ -233,7 +229,7 @@ impl Forwarder {
                 };
             tracing::info!(socket = %self.bus_socket.display(), "capture forwarder subscribed to the bus");
 
-            let (mut ladder, node_id) = self.build_ladder(&cloud).await;
+            let (mut ladder, node_id) = self.build_ladder().await;
             let mut have_lan = node_id.is_some();
             self.status.lock().note_node(node_id);
             let mut lan_misses: u32 = 0;
@@ -280,7 +276,7 @@ impl Forwarder {
                                     "capture LAN bearer stopped carrying; re-resolving compute node"
                                 );
                             }
-                            let (l, node_id) = self.build_ladder(&cloud).await;
+                            let (l, node_id) = self.build_ladder().await;
                             let lan = node_id.is_some();
                             if lan && !have_lan {
                                 tracing::info!("capture forwarder discovered a compute node");
@@ -314,7 +310,7 @@ impl Forwarder {
     /// bearer is present): its advertised device id, or `host:port` for a pinned
     /// address. The credential stores are re-read on every rebuild, so one
     /// installed after boot is picked up on the next re-resolve.
-    async fn build_ladder(&self, cloud: &CloudPublishBearer) -> (BearerLadder, Option<String>) {
+    async fn build_ladder(&self) -> (BearerLadder, Option<String>) {
         let mut bearers: Vec<Box<dyn EventBearer>> = Vec::new();
         let node_id = match compute_node::resolve(
             self.host.as_ref(),
@@ -341,7 +337,6 @@ impl Forwarder {
         bearers.push(Box::new(WfbRelayBearer::new(Arc::new(SdkAuxLane::new(
             self.host.clone(),
         )))));
-        bearers.push(Box::new(cloud.clone()));
         (BearerLadder::new(bearers), node_id)
     }
 }
@@ -482,12 +477,12 @@ mod tests {
         assert_eq!(snap.bearer.as_deref(), Some("wfb-relay"));
         // Only a keyframe advances the keyframe time.
         assert_eq!(snap.last_kf_at_ms, Some(1_700));
-        fwd.note_carried(Some("cloud"), true, 10, 1_900);
+        fwd.note_carried(Some("direct-lan"), true, 10, 1_900);
         // A declined send keeps the last-known bearer.
         fwd.note_carried(None, false, 10, 2_000);
         assert_eq!(fwd.bytes_carried(), 30, "a declined send carried nothing");
         let snap = fwd.snapshot(0);
-        assert_eq!(snap.bearer.as_deref(), Some("cloud"));
+        assert_eq!(snap.bearer.as_deref(), Some("direct-lan"));
         assert_eq!(snap.last_kf_at_ms, Some(1_900));
     }
 
@@ -495,6 +490,5 @@ mod tests {
     fn bearer_label_maps_to_the_gcs_vocabulary() {
         assert_eq!(bearer_label(BearerKind::DirectLan), "direct-lan");
         assert_eq!(bearer_label(BearerKind::WfbRelay), "wfb-relay");
-        assert_eq!(bearer_label(BearerKind::Cloud), "cloud");
     }
 }

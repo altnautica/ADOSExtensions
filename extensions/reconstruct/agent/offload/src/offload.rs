@@ -22,10 +22,10 @@
 //! the read failed) nothing is known about the camera, so nothing is offloaded.
 //!
 //! Local-first: the node is the pinned `reconstruct.offload.compute_node_addr` or an mDNS
-//! advert (see [`ados_mapping_transport::compute_node`]), reached by its LAN job-API address; no cloud
-//! round-trip. The drone presents the credential that node issued it; discovery
-//! prefers a workstation that issued one. The RTSP URL handed to the node is the
-//! drone's LAN egress IP (never `localhost`: the node pulls the feed).
+//! advert (see [`ados_mapping_transport::compute_node`]), reached by its LAN job-API address.
+//! The drone presents the credential that node issued it; discovery prefers a
+//! workstation that issued one. The RTSP URL handed to the node is the drone's
+//! LAN egress IP (never `localhost`: the node pulls the feed).
 
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, ToSocketAddrs};
@@ -33,7 +33,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ados_mapping_transport::{
-    run_offload_orchestrator, CameraGeometry, DetectionTee, NodeEndpoint, OrchestratorConfig,
+    run_offload_orchestrator, CameraGeometry, NodeEndpoint, OrchestratorConfig,
 };
 use ados_sdk::OffloadAdvertisement;
 use tokio::sync::{watch, Notify};
@@ -44,7 +44,7 @@ use ados_mapping_transport::credentials::{CredentialStore, OFFLOAD_STREAM_LANE};
 use ados_mapping_transport::host::{config_json, config_string, node_info, Host};
 
 use crate::{CAMERA_KEY, ENABLED_KEY};
-use ados_mapping_transport::sdk::{CloudDetectionTee, SdkDetectionPublisher};
+use ados_mapping_transport::sdk::SdkDetectionPublisher;
 use ados_protocol::node_info::NodeInfo;
 
 /// The reconcile cadence, which is also the re-advertise cadence: comfortably
@@ -174,8 +174,6 @@ impl Reconciler {
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut running: Option<RunningSession> = None;
         let mut last_search: Option<Instant> = None;
-        // Built on the first session and reused: one drain task for the process.
-        let mut tee: Option<Arc<CloudDetectionTee>> = None;
         // The geometry of the camera the `main` leg streams, from its frame
         // descriptors, applied only while a session runs.
         let mut geometry = MainLegGeometry::new();
@@ -224,9 +222,6 @@ impl Reconciler {
             let Some(target) = self.resolve_target().await else {
                 continue;
             };
-            let tee = tee
-                .get_or_insert_with(|| Arc::new(CloudDetectionTee::spawn(self.host.clone())))
-                .clone();
             let cfg = OrchestratorConfig::vision_only(
                 format!("offload-{}", self.agent_id),
                 CAMERA_ID,
@@ -235,8 +230,7 @@ impl Reconciler {
                 FRAME_HEIGHT,
                 TARGET_BUDGET_MS,
                 Arc::new(SdkDetectionPublisher::new(self.host.clone())),
-            )
-            .with_detection_tee(Some(tee as Arc<dyn DetectionTee>));
+            );
             let primary = config_string(self.host.as_ref(), CAMERA_KEY).await;
             let cameras = main_leg_cameras(primary.as_deref());
             let cfg = match geometry.start(self.host.as_ref(), cameras).await {

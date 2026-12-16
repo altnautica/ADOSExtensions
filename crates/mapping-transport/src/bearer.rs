@@ -7,7 +7,7 @@ use ados_mapping_protocol::capture::NodeEvent;
 use crate::TransportError;
 
 /// Which carrier a bearer is. The variant order is local-first:
-/// loopback and direct LAN before the WFB relay before the cloud lane.
+/// loopback and direct LAN before the WFB relay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BearerKind {
@@ -17,19 +17,16 @@ pub enum BearerKind {
     DirectLan,
     /// Relayed WFB<->LAN by the ground agent (field / outdoor).
     WfbRelay,
-    /// MQTT/Convex cloud relay (off-LAN, opt-in).
-    Cloud,
 }
 
 impl BearerKind {
     /// Selection priority, lower preferred. The ladder tries bearers in this
-    /// order, so a usable local bearer always wins over the cloud lane.
+    /// order, so a usable local bearer always wins over a relayed one.
     pub fn priority(self) -> u8 {
         match self {
             Self::Loopback => 0,
             Self::DirectLan => 1,
             Self::WfbRelay => 2,
-            Self::Cloud => 3,
         }
     }
 }

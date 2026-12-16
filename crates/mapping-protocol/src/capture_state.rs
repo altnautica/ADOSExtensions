@@ -37,7 +37,7 @@ pub struct CaptureStateSlice<'a> {
     /// The paired compute node (mDNS `deviceId`), from the forward status.
     #[serde(skip_serializing_if = "Option::is_none")]
     compute_node_id: Option<&'a str>,
-    /// The active transport bearer (`direct-lan` / `wfb-relay` / `cloud`).
+    /// The active transport bearer (`direct-lan` / `wfb-relay`).
     #[serde(skip_serializing_if = "Option::is_none")]
     bearer: Option<&'a str>,
     /// Epoch ms a keyframe was last forwarded.

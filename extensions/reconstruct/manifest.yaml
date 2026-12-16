@@ -130,7 +130,7 @@ agent:
     # node advertisement, the LAN streams, Navigation's map status and placed
     # scans, MCP tools, the status telemetry.
     # node (workstation, compute): the :8092 listener, GPU access, the job
-    # store, cloud job records, the status telemetry.
+    # store, the status telemetry.
     - id: telemetry.extend
     - id: event.subscribe
     - id: telemetry.read
@@ -144,7 +144,6 @@ agent:
     - id: network.outbound
     - id: network.listen
     - id: hardware.gpu
-    - id: cloud.records
     - id: capture.storage.write
     - id: mcp.expose
   contributes:
@@ -191,7 +190,6 @@ gcs:
     - id: ui.slot.node-agent-page
     - id: telemetry.subscribe.status
     - id: perception.read
-    - id: cloud.records
   contributes:
     node_surfaces:
       - { id: reconstruct, title: "Reconstruct", profile: [workstation, compute], group: status, order: 20 }

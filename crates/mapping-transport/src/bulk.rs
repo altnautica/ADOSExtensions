@@ -18,8 +18,8 @@
 //! [`BulkConfig::max_retries`].
 //!
 //! The client speaks plain HTTP to the node's LAN address only; the caller is
-//! responsible for choosing a LAN node (the radio and cloud lanes never carry
-//! bulk session data).
+//! responsible for choosing a LAN node (the radio lane never carries bulk
+//! session data).
 
 use std::future::Future;
 use std::io::SeekFrom;

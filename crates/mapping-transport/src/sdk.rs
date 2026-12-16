@@ -2,41 +2,20 @@
 //!
 //! - [`SdkAuxLane`]: the WFB relay bearer's [`AuxLane`] over
 //!   `radio.aux_stream.open` / `.send` on the application-stream channel.
-//! - [`CloudPublishBearer`]: the ladder's cloud rung over `cloud.publish`.
 //! - [`SdkDetectionPublisher`]: the offload return path's [`DetectionPublisher`]
 //!   over `vision.publish_detection`.
-//! - [`CloudDetectionTee`]: the offload [`DetectionTee`] that mirrors each
-//!   returned batch onto the core cloud detection stream.
 
 use std::sync::Arc;
-use std::time::Duration;
 
-use crate::{
-    AuxLane, BearerKind, DetectionPublisher, DetectionTee, EventBearer, NodeEvent, TransportError,
-};
+use crate::{AuxLane, DetectionPublisher, TransportError};
 use ados_protocol::aux_mux::AuxChannel;
-use ados_protocol::cloud_publish::{MAX_PAYLOAD, VISION_DETECTIONS_STREAM};
 use ados_protocol::framebus::DetectionBatch;
 use ados_sdk::ClientError;
-use parking_lot::Mutex;
-use tokio::sync::mpsc;
-use tokio::time::Instant;
 
 use crate::host::{reply_error, reply_field, reply_ok, Host};
 
 /// The aux channel the drone-to-ground capture stream rides.
 const APP_STREAM: u8 = AuxChannel::AppStream as u8;
-
-/// The longest cloud stream name the host accepts.
-const MAX_STREAM_LEN: usize = 64;
-
-/// After the cloud relay answered `not_available`, the rung reports itself
-/// unavailable for this long before a send probes it again.
-const CLOUD_RETRY_AFTER: Duration = Duration::from_secs(15);
-
-/// Depth of the cloud detection tee's queue. The lane is lossy by design: a
-/// full queue drops the newest batch rather than stalling the return path.
-const TEE_QUEUE: usize = 8;
 
 /// The WFB relay bearer's radio lane over the host's aux-stream methods.
 pub struct SdkAuxLane {
@@ -84,91 +63,6 @@ impl AuxLane for SdkAuxLane {
     }
 }
 
-/// The cloud stream an event topic rides: the topic itself (every topic is
-/// already namespaced by its extension, `capture.keyframe`). `None` for a
-/// name the host would refuse.
-pub fn cloud_stream(topic: &str) -> Option<String> {
-    let valid = !topic.is_empty()
-        && topic.len() <= MAX_STREAM_LEN
-        && topic
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b));
-    valid.then(|| topic.to_string())
-}
-
-/// The last rung of the bearer ladder: the whole framed [`NodeEvent`] published
-/// on the plugin's own cloud stream for an off-LAN operator.
-///
-/// The cloud lane carries descriptors, not artifacts: a framed event over the
-/// host's 64 KiB publish ceiling is declined with a retriable
-/// [`TransportError::PayloadTooLarge`], so the ladder offers it to a fatter lane.
-/// A `not_available` reply (unpaired, or the relay is down) marks the rung
-/// unavailable, so the ladder skips it; after a back-off one send probes the
-/// relay again, and a publish that succeeds clears the mark.
-#[derive(Clone)]
-pub struct CloudPublishBearer {
-    host: Arc<dyn Host>,
-    down_since: Arc<Mutex<Option<Instant>>>,
-}
-
-impl CloudPublishBearer {
-    pub fn new(host: Arc<dyn Host>) -> Self {
-        Self {
-            host,
-            down_since: Arc::new(Mutex::new(None)),
-        }
-    }
-
-    fn marked_down(&self) -> bool {
-        self.down_since
-            .lock()
-            .is_some_and(|t| t.elapsed() < CLOUD_RETRY_AFTER)
-    }
-}
-
-#[async_trait::async_trait]
-impl EventBearer for CloudPublishBearer {
-    fn kind(&self) -> BearerKind {
-        BearerKind::Cloud
-    }
-
-    async fn is_available(&self) -> bool {
-        !self.marked_down()
-    }
-
-    async fn send(&self, event: &NodeEvent) -> Result<(), TransportError> {
-        if self.marked_down() {
-            return Err(TransportError::Unavailable);
-        }
-        // The whole envelope, the same wire the LAN receiver decodes.
-        let body = event.encode()?;
-        if body.len() > MAX_PAYLOAD {
-            return Err(TransportError::PayloadTooLarge(body.len()));
-        }
-        let stream = cloud_stream(&event.topic).ok_or_else(|| {
-            TransportError::Encode(format!("no cloud stream for {}", event.topic))
-        })?;
-        match self.host.cloud_publish(&stream, &body).await {
-            Ok(reply) if reply_ok(&reply) => {
-                *self.down_since.lock() = None;
-                Ok(())
-            }
-            Ok(reply) if reply_error(&reply) == Some("not_available") => {
-                *self.down_since.lock() = Some(Instant::now());
-                Err(TransportError::Unavailable)
-            }
-            Ok(reply) => {
-                tracing::debug!(error = ?reply_error(&reply), "cloud publish not accepted");
-                Err(TransportError::Unavailable)
-            }
-            Err(e) => {
-                tracing::debug!(error = %e, "cloud publish failed");
-                Err(TransportError::Unavailable)
-            }
-        }
-    }
-}
-
 /// Republishes offloaded detections onto the drone's own `vision.detection` bus.
 pub struct SdkDetectionPublisher {
     host: Arc<dyn Host>,
@@ -191,126 +85,11 @@ impl DetectionPublisher for SdkDetectionPublisher {
     }
 }
 
-/// Mirrors each returned detection batch onto the core cloud detection stream,
-/// as the `DetectionBatch` JSON the local detections WebSocket emits, so an
-/// off-LAN GCS parses one shape. Never blocks the caller: batches queue on a
-/// small bounded channel a task drains, and a full queue drops the batch.
-pub struct CloudDetectionTee {
-    tx: mpsc::Sender<Vec<u8>>,
-}
-
-impl CloudDetectionTee {
-    /// Build the tee and spawn its drain task (it ends when the tee is dropped).
-    pub fn spawn(host: Arc<dyn Host>) -> Self {
-        let (tx, mut rx) = mpsc::channel::<Vec<u8>>(TEE_QUEUE);
-        tokio::spawn(async move {
-            while let Some(body) = rx.recv().await {
-                match host.cloud_publish(VISION_DETECTIONS_STREAM, &body).await {
-                    Ok(reply) if reply_ok(&reply) => {}
-                    Ok(reply) => {
-                        tracing::trace!(error = ?reply_error(&reply), "cloud detection batch dropped")
-                    }
-                    Err(e) => tracing::trace!(error = %e, "cloud detection batch dropped"),
-                }
-            }
-        });
-        Self { tx }
-    }
-}
-
-impl DetectionTee for CloudDetectionTee {
-    fn publish(&self, batch: &DetectionBatch) {
-        let body = match serde_json::to_vec(batch) {
-            Ok(b) => b,
-            Err(e) => {
-                tracing::debug!(error = %e, "encode detection batch for the cloud lane");
-                return;
-            }
-        };
-        if self.tx.try_send(body).is_err() {
-            tracing::trace!("cloud detection tee busy; batch dropped");
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testing::FakeHost;
-    use ados_protocol::framebus::{BoundingBox, Detection, VISION_DETECTION_VERSION};
     use rmpv::Value;
-
-    fn event(topic: &str, payload: Vec<u8>) -> NodeEvent {
-        NodeEvent::new(topic, None, payload)
-    }
-
-    #[test]
-    fn a_topic_rides_the_cloud_stream_of_its_own_name_when_the_host_takes_it() {
-        assert_eq!(
-            cloud_stream("capture.keyframe").as_deref(),
-            Some("capture.keyframe")
-        );
-        assert_eq!(
-            cloud_stream("capture.state").as_deref(),
-            Some("capture.state")
-        );
-        assert_eq!(cloud_stream(""), None);
-        assert_eq!(cloud_stream("capture.Bad/Topic"), None);
-        assert_eq!(cloud_stream(&format!("capture.{}", "x".repeat(64))), None);
-    }
-
-    #[tokio::test]
-    async fn an_event_publishes_the_whole_envelope_on_its_stream() {
-        let host = FakeHost::new();
-        let bearer = CloudPublishBearer::new(host.clone());
-        let ev = event("capture.keyframe", vec![1, 2, 3]);
-        bearer.send(&ev).await.unwrap();
-
-        let pubs = host.cloud.lock();
-        assert_eq!(pubs.len(), 1);
-        assert_eq!(pubs[0].0, "capture.keyframe");
-        assert_eq!(NodeEvent::decode(&pubs[0].1).unwrap(), ev);
-    }
-
-    #[tokio::test]
-    async fn an_event_over_64_kib_is_declined_retriably_and_not_published() {
-        let host = FakeHost::new();
-        let bearer = CloudPublishBearer::new(host.clone());
-        let err = bearer
-            .send(&event("capture.keyframe", vec![0u8; MAX_PAYLOAD]))
-            .await
-            .unwrap_err();
-        assert!(matches!(err, TransportError::PayloadTooLarge(n) if n > MAX_PAYLOAD));
-        assert!(err.is_retriable(), "a fatter lane carries the keyframe");
-        assert!(host.cloud.lock().is_empty());
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_not_available_relay_is_skipped_until_a_later_publish_succeeds() {
-        let host = FakeHost::new();
-        *host.cloud_reply.lock() = FakeHost::not_available("cloud.publish");
-        let bearer = CloudPublishBearer::new(host.clone());
-        assert!(bearer.is_available().await);
-
-        let err = bearer
-            .send(&event("capture.pose", vec![1]))
-            .await
-            .unwrap_err();
-        assert!(matches!(err, TransportError::Unavailable));
-        // Down: the ladder skips the rung, and a send does not reach the host.
-        assert!(!bearer.is_available().await);
-        assert!(bearer.send(&event("capture.pose", vec![2])).await.is_err());
-        assert_eq!(host.cloud.lock().len(), 1);
-
-        // After the back-off the rung is offered again; the relay is back up, so
-        // the probe publish succeeds and the rung stays available.
-        tokio::time::advance(CLOUD_RETRY_AFTER).await;
-        *host.cloud_reply.lock() = FakeHost::ok();
-        assert!(bearer.is_available().await);
-        bearer.send(&event("capture.pose", vec![3])).await.unwrap();
-        assert!(bearer.is_available().await);
-        assert_eq!(host.cloud.lock().len(), 2);
-    }
 
     #[tokio::test]
     async fn an_aux_open_the_host_refuses_is_an_inactive_lane() {
@@ -331,57 +110,5 @@ mod tests {
 
         lane.send(b"frame").await.unwrap();
         assert_eq!(host.aux_sent.lock()[0], (8, b"frame".to_vec()));
-    }
-
-    fn batch() -> DetectionBatch {
-        DetectionBatch {
-            v: VISION_DETECTION_VERSION,
-            model_id: "offload".into(),
-            camera_id: "front".into(),
-            frame_id: 7,
-            ts_ms: 1_700_000_000_000,
-            ts_sensor_ms: None,
-            hfov_deg: Some(87.0),
-            mount_pitch_deg: Some(-15.0),
-            frame_width: 1280,
-            frame_height: 720,
-            crop_window: None,
-            detections: vec![Detection {
-                bbox: Some(BoundingBox {
-                    x: 320.0,
-                    y: 180.0,
-                    width: 640.0,
-                    height: 360.0,
-                }),
-                class_label: "person".into(),
-                confidence: 0.8,
-                track_id: Some(3),
-                assoc_confidence: None,
-                lock_state: None,
-                attributes: None,
-                mask: None,
-                keypoints: None,
-                depth: None,
-                world_pos: None,
-                track_state: None,
-                appearance_id: None,
-            }],
-        }
-    }
-
-    #[tokio::test]
-    async fn the_tee_publishes_the_batch_json_on_the_detection_stream() {
-        let host = FakeHost::new();
-        let tee = CloudDetectionTee::spawn(host.clone());
-        tee.publish(&batch());
-
-        let (stream, payload) = host.next_cloud_publish().await;
-        assert_eq!(stream, VISION_DETECTIONS_STREAM);
-        let json: serde_json::Value = serde_json::from_slice(&payload).unwrap();
-        assert_eq!(json["camera_id"], "front");
-        assert_eq!(json["detections"][0]["class_label"], "person");
-        assert_eq!(json["detections"][0]["bbox"]["width"], 640.0);
-        let back: DetectionBatch = serde_json::from_slice(&payload).unwrap();
-        assert_eq!(back, batch());
     }
 }

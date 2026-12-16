@@ -31,7 +31,7 @@ export interface CaptureLiveState {
   computeNodeId: string | null;
   /** Epoch ms of the last keyframe. */
   lastKfAt: number | null;
-  /** The active world-model bearer: "direct-lan" | "wfb-relay" | "cloud". */
+  /** The active world-model bearer: "direct-lan" | "wfb-relay". */
   bearer: string | null;
   /** Whether the ACTIVE bearer can carry a full keyframe, as the agent's own
    * contract decides it. `false` means the world-model lane is degraded to pose

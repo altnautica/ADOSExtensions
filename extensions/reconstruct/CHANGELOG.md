@@ -2,6 +2,15 @@
 
 All notable changes to the Reconstruct extension.
 
+## [Unreleased]
+
+### Removed
+
+- The cloud job mirror and the `cloud.records` permission. The node no longer
+  copies its jobs off the device; Mission Control reads them from the node.
+- The cloud tee of offloaded detections; returned detections reach the
+  drone's own vision bus only.
+
 ## [1.0.0] - 2026-11-20
 
 Reconstruct: the reconstruction node and perception offload, as their own

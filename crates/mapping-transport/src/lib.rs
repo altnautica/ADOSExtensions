@@ -11,8 +11,6 @@
 //!    node, and GCS share a network; keyframes stream direct over LAN HTTP.
 //! 2. **WFB relay** ([`WfbRelayBearer`]) — the auxiliary application stream on
 //!    the radio link, bridged back onto the LAN by the ground station.
-//! 3. **Cloud relay** — an opt-in lane the link builds over the plugin host's
-//!    cloud publish method.
 //!
 //! [`LoopbackBearer`] is the in-process bearer for tests and the same-host case.
 //! [`WorldBroadcaster`] is the compute-side fan-out a reconstruction consumer (the
@@ -34,7 +32,7 @@
 //! host browse), and the perception-offload orchestrator with its
 //! safety-gated return bridge. So do the pieces the capture and reconstruct
 //! processes both build on: the plugin-host facade they are tested through
-//! ([`host`]), its aux, cloud and detection adapters ([`sdk`]), the paired
+//! ([`host`]), its aux and detection adapters ([`sdk`]), the paired
 //! node's resolution ([`compute_node`], [`lan_node`]), the node-credential
 //! store and its route ([`credentials`]), and the error replies of their
 //! routes and tools ([`reply`]).
@@ -86,9 +84,7 @@ pub use mdns::{
 };
 pub use offload_bridge::{CameraGeometry, DetectionPublisher, OffloadReturnBridge};
 pub use offload_client::stream_offload_detections;
-pub use offload_orchestrator::{
-    run_offload_orchestrator, DetectionTee, NodeEndpoint, OrchestratorConfig,
-};
+pub use offload_orchestrator::{run_offload_orchestrator, NodeEndpoint, OrchestratorConfig};
 #[cfg(unix)]
 pub use unix_http::serve_unix;
 pub use unix_http::UnixPeer;

@@ -241,7 +241,6 @@ async fn the_orchestrator_drives_the_offload_loop_end_to_end() {
         pose_budget_ms: 5_000,
         model_id: "offload".into(),
         publisher,
-        detection_tee: None,
         camera_geometry: tokio::sync::watch::channel(ados_mapping_transport::CameraGeometry {
             hfov_deg: Some(87.0),
             mount_pitch_deg: Some(-15.0),

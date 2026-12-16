@@ -40,7 +40,6 @@ mod ingest;
 pub mod job_files;
 /// The job and output shapes the REST API serves.
 pub mod job_views;
-mod jobs_sync;
 mod keyframe_persister;
 mod lanes;
 pub mod live_stream;
@@ -92,10 +91,6 @@ pub use heartbeat_sidecar::{
     status_payload, ComputeHeartbeatSidecar, SlaveEntry, COMPUTE_HEARTBEAT_SIDECAR_VERSION,
 };
 pub use ingest::{submit_reconstruct_job, CaptureIngest};
-pub use jobs_sync::{
-    build_cloud_jobs, put_accepted, CloudJob, CloudJobEntry, JobsCloudSync, PendingRecord,
-    JOBS_COLLECTION,
-};
 pub use keyframe_persister::{dataset_anchor, dataset_id_for, KeyframePersister};
 pub use lanes::{gate, upload_and_artifact_lanes};
 #[cfg(unix)]

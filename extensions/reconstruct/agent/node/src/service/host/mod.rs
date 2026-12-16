@@ -9,8 +9,7 @@
 //! (socket, token, data dir) in the unit's token credential; it then connects
 //! to the host and uses the plugin
 //! config (`reconstruct.serving.*`), publishes its compute status
-//! on the `status` telemetry channel, and mirrors its reconstruct jobs into the
-//! `jobs` cloud records. Without them (a standalone dev run) it runs on
+//! on the `status` telemetry channel. Without them (a standalone dev run) it runs on
 //! defaults and makes no host call. A lost host session (a plugin-host
 //! restart) ends the process with an error, so its unit's `Restart=` brings it
 //! back with a fresh socket and token.
@@ -68,14 +67,14 @@ use ados_mapping_protocol::STATUS_CHANNEL;
 use ados_mapping_transport::{NodeEvent, WorldBroadcaster};
 use ados_sdk::{PluginContext, PluginIpcClient, RunnerArgs};
 use reconstruct_node::{
-    build_cloud_jobs, build_rerun_output, build_router_with_base, derive_descriptors,
-    derive_occupancy, derive_public_base, lane_router, load_serving_config, operator_socket_router,
-    put_accepted, rewrite_output_to_artifact_url, status_payload, submit_reconstruct_job,
-    BackendResult, CaptureIngest, CaptureLanes, Cluster, ComputeAuth, ComputeHeartbeatSidecar,
-    ComputeJobState, DetectionBroadcaster, Detector, Engine, JobStore, JobsCloudSync, LaneRoutes,
-    LatestComputeStatus, LiveReconstructConfig, NoDetector, NodeCredentialStore,
-    OffloadSessionManager, Prepared, PreparedInput, Scheduler, SelectingReconstructor, SessionSpec,
-    WorldDescriptorSet, DEFAULT_NODE_CREDENTIALS_PATH, JOBS_COLLECTION,
+    build_rerun_output, build_router_with_base, derive_descriptors, derive_occupancy,
+    derive_public_base, lane_router, load_serving_config, operator_socket_router,
+    rewrite_output_to_artifact_url, status_payload, submit_reconstruct_job, BackendResult,
+    CaptureIngest, CaptureLanes, Cluster, ComputeAuth, ComputeHeartbeatSidecar, ComputeJobState,
+    DetectionBroadcaster, Detector, Engine, JobStore, LaneRoutes, LatestComputeStatus,
+    LiveReconstructConfig, NoDetector, NodeCredentialStore, OffloadSessionManager, Prepared,
+    PreparedInput, Scheduler, SelectingReconstructor, SessionSpec, WorldDescriptorSet,
+    DEFAULT_NODE_CREDENTIALS_PATH,
 };
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, Mutex};
@@ -103,10 +102,6 @@ const OFFLOAD_WS_CHANNEL_CAP: usize = 64;
 const WORLD_WS_CHANNEL_CAP: usize = 64;
 /// How often the compute status is sampled and published (`status` channel).
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
-/// How often the reconstruct jobs are mirrored into the cloud records. Jobs are
-/// slow-moving and the local-first path is primary, so a coarser cadence than
-/// the heartbeat; only new or changed records are put.
-const JOBS_SYNC_INTERVAL: Duration = Duration::from_secs(15);
 
 /// Run the plugin-host service until the listener stops or the host session
 /// ends.
@@ -260,17 +255,6 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         let latest = latest_status.clone();
         let ctx = ctx.clone();
         tokio::spawn(async move { heartbeat_loop(hs, latest, ctx).await });
-    }
-    // The reconstruct jobs, mirrored into the `jobs` cloud records. The poster
-    // and compute-node identity is this node's paired device id, else its node id.
-    if let Some(ctx) = ctx.clone() {
-        let compute_node_id = if ctx.agent_id.trim().is_empty() {
-            node_id.clone()
-        } else {
-            ctx.agent_id.clone()
-        };
-        let js = state.clone();
-        tokio::spawn(async move { jobs_sync_loop(js, ctx, compute_node_id).await });
     }
 
     // The credentials this node issues drones for its lanes, persisted beside

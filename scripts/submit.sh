@@ -9,7 +9,7 @@
 #     --category drivers
 #
 # Optional environment variables:
-#   ADOS_REGISTRY_URL   Base URL. Defaults to https://registry.ados.altnautica.com
+#   ADOS_REGISTRY_URL   Base URL. Defaults to https://registry.altnautica.com
 #   ADOS_REGISTRY_TOKEN Bearer token tied to the publisher account.
 #
 # Categories (required): drivers, ui, ai, telemetry, tools.
@@ -34,7 +34,7 @@ usage() {
 usage: submit.sh <archive.signed.adosplug> --category CAT [--repo-url URL]
 
 Required env: ADOS_REGISTRY_TOKEN
-Optional env: ADOS_REGISTRY_URL (default https://registry.ados.altnautica.com)
+Optional env: ADOS_REGISTRY_URL (default https://registry.altnautica.com)
 EOF
   exit 2
 }
@@ -92,7 +92,7 @@ if ! python3 -c 'import yaml' 2>/dev/null; then
   exit 2
 fi
 
-base_url="${ADOS_REGISTRY_URL:-https://registry.ados.altnautica.com}"
+base_url="${ADOS_REGISTRY_URL:-https://registry.altnautica.com}"
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 response="$(mktemp)"

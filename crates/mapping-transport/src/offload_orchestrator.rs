@@ -30,7 +30,6 @@ use std::time::Duration;
 
 use ados_mapping_protocol::offload::OffloadDetectionBatch;
 use ados_offload::OffloadMode;
-use ados_protocol::framebus::DetectionBatch;
 use anyhow::{anyhow, Result};
 use tokio::sync::{mpsc, watch, Notify};
 
@@ -44,18 +43,6 @@ const RETURN_CHANNEL_CAP: usize = 64;
 /// How often the safety gate is advanced without a new batch, so a stalled
 /// stream or a dropped link trips the lock to `Lost` promptly on the local clock.
 const SAFETY_TICK_MS: u64 = 100;
-
-/// A fire-and-forget sink for each returned (converted) detection batch, teed
-/// alongside the republish onto the local vision bus. The link's cloud relay
-/// implements it so a hosted / off-LAN GCS renders the same live detections a
-/// LAN GCS gets over the vision-detection WebSocket. `publish` is synchronous and
-/// non-blocking (it drops on a busy / down publisher), so it never stalls the
-/// offload return path; a LAN-only agent wires no tee and stays local.
-pub trait DetectionTee: Send + Sync {
-    /// Tee one converted batch. Best-effort: never blocks, never errors back to
-    /// the caller — a full outgoing queue or a down link silently drops it.
-    fn publish(&self, batch: &DetectionBatch);
-}
 
 /// Where to reach the compute node, and the credential it issued this drone.
 /// The caller resolves the node first so it can pick the credential issued by
@@ -93,10 +80,6 @@ pub struct OrchestratorConfig {
     /// Where each converted batch is republished: the drone's local
     /// `vision.detection` bus.
     pub publisher: Arc<dyn DetectionPublisher>,
-    /// An optional fire-and-forget sink for each returned batch, teed alongside
-    /// the local vision bus (the cloud-relay detection publisher). `None` on a
-    /// LAN-only agent (local stays local, no cloud round-trip).
-    pub detection_tee: Option<Arc<dyn DetectionTee>>,
     /// The offloaded camera's geometry, as its frame descriptors carry it;
     /// each returned batch is stamped with the value current when it lands.
     pub camera_geometry: watch::Receiver<CameraGeometry>,
@@ -126,17 +109,8 @@ impl OrchestratorConfig {
             pose_budget_ms: target_budget_ms,
             model_id: "offload".into(),
             publisher,
-            detection_tee: None,
             camera_geometry: watch::channel(CameraGeometry::default()).1,
         }
-    }
-
-    /// Attach a fire-and-forget cloud detection tee: each returned batch is teed
-    /// to it in addition to the local vision bus. `None` leaves the session
-    /// LAN-only.
-    pub fn with_detection_tee(mut self, tee: Option<Arc<dyn DetectionTee>>) -> Self {
-        self.detection_tee = tee;
-        self
     }
 
     /// Follow the offloaded camera's geometry (its roster field of view and
@@ -270,12 +244,6 @@ async fn drain_into_bridge(
                     if let Err(e) = publisher.publish(&db).await {
                         tracing::warn!(error = %e, "offload return publish onto vision bus failed");
                     }
-                    // Tee the SAME converted batch to the cloud relay (when a tee
-                    // is wired) so a hosted / off-LAN GCS renders the same live
-                    // detections. Fire-and-forget: never blocks the local path.
-                    if let Some(tee) = &cfg.detection_tee {
-                        tee.publish(&db);
-                    }
                 }
                 // The node stream ended (session stopped / node gone) or the
                 // subscriber closed its sink: the lane is done.
@@ -307,6 +275,7 @@ fn now_ms() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ados_protocol::framebus::DetectionBatch;
 
     #[test]
     fn ws_url_maps_http_to_ws_and_https_to_wss() {

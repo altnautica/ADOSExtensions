@@ -2,6 +2,14 @@
 
 All notable changes to the Capture extension.
 
+## [Unreleased]
+
+### Removed
+
+- The cloud bearer and the `cloud.publish` permission. Keyframes ride the
+  local network first and fall back to the radio relay through a ground
+  station; remote operators reach the node over their own network.
+
 ## [1.0.1] - 2026-11-21
 
 ### Changed

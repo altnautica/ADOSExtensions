@@ -28,7 +28,7 @@ capture-service = { path = "../capture" }
 ados-capture-contract = { workspace = true }
 ados-sdk = { workspace = true }
 # Node-credential store, the capture-bus framing, the aux channel ids, the
-# cloud-publish limits, and the vision detection-bus types.
+# and the vision detection-bus types.
 ados-protocol = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

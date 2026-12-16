@@ -3,7 +3,7 @@
 //! Holds the configured bearers ordered by priority (local-first) and sends an
 //! event over the first one that is available and accepts it, falling to the
 //! next on failure. This is the same topology-driven failover the network uplink
-//! matrix uses: a usable local bearer always wins over the cloud lane.
+//! matrix uses: a usable local bearer always wins over a relayed one.
 
 use ados_mapping_protocol::capture::NodeEvent;
 
@@ -33,7 +33,7 @@ impl BearerLadder {
     /// failure); a bearer that is available but fails with a *retriable* error is
     /// recorded and the ladder falls through to the next. A *non-retriable* error
     /// (a 4xx / an encode fault — the event itself is bad, so every bearer would
-    /// reject it) returns immediately rather than burning down to the cloud lane.
+    /// reject it) returns immediately rather than burning down the ladder.
     /// Returns [`TransportError::NoBearer`] only when no bearer carried the event
     /// and none produced an error (an empty or all-unavailable ladder).
     pub async fn send(&self, event: &NodeEvent) -> Result<BearerKind, TransportError> {

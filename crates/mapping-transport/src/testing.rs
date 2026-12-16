@@ -31,8 +31,6 @@ pub struct FakeHost {
     pub events: Mutex<Vec<(String, Value)>>,
     /// The event subscriptions, `(topic, callback)` in order.
     pub event_callbacks: Mutex<Vec<(String, crate::host::EventCallback)>>,
-    pub cloud: Mutex<Vec<(String, Vec<u8>)>>,
-    pub cloud_reply: Mutex<Value>,
     pub aux_open_reply: Mutex<Result<Value, String>>,
     pub aux_sent: Mutex<Vec<(u8, Vec<u8>)>>,
     pub aux_callback: Mutex<Option<AuxCallback>>,
@@ -69,8 +67,6 @@ impl FakeHost {
             telemetry: Mutex::default(),
             events: Mutex::default(),
             event_callbacks: Mutex::default(),
-            cloud: Mutex::default(),
-            cloud_reply: Mutex::new(Self::ok()),
             aux_open_reply: Mutex::new(Ok(Self::map(&[
                 ("ok", Value::Boolean(true)),
                 ("active", Value::Boolean(true)),
@@ -142,12 +138,6 @@ impl FakeHost {
             .cloned()
             .map(crate::host::to_json)
             .unwrap_or(serde_json::Value::Null)
-    }
-
-    /// Wait (bounded) for a cloud publish, then take the oldest one.
-    pub async fn next_cloud_publish(&self) -> (String, Vec<u8>) {
-        self.wait_for(|h| !h.cloud.lock().is_empty()).await;
-        self.cloud.lock().remove(0)
     }
 
     /// Wait (bounded) until `pred` holds.
@@ -237,14 +227,6 @@ impl Host for FakeHost {
             .lock()
             .push((topic.to_string(), callback));
         Ok(())
-    }
-
-    async fn cloud_publish(&self, stream: &str, payload: &[u8]) -> Result<Value, ClientError> {
-        self.cloud
-            .lock()
-            .push((stream.to_string(), payload.to_vec()));
-        self.touch();
-        Ok(self.cloud_reply.lock().clone())
     }
 
     async fn aux_open(&self) -> Result<Value, ClientError> {

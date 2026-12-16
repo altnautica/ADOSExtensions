@@ -12,13 +12,7 @@
  */
 
 import type { NodeProfile } from "./manifest";
-import type { PluginContext, PluginRecordsApi } from "./api";
-
-export type {
-  PluginRecord,
-  PluginRecordListOptions,
-  PluginRecordsApi,
-} from "./api";
+import type { PluginContext } from "./api";
 
 /** One paired node as `host.nodes.list()` reports it. */
 export interface InlineNodeSummary {
@@ -30,7 +24,7 @@ export interface InlineNodeSummary {
   /**
    * Host of the node's paired LAN agent address, with no scheme or port (an
    * IPv6 literal keeps its brackets), e.g. `192.168.1.20` or `ws-1.local`.
-   * Null when the node is reachable only through a relay or the cloud.
+   * Null when the node is reachable only through a relay.
    */
   lanHost: string | null;
 }
@@ -86,8 +80,6 @@ export interface InlineHostApi {
    * Rejects with `asset_unavailable` once the module has unmounted.
    */
   readAsset(path: string): Promise<Blob>;
-  /** The plugin's own cloud records (same as `ctx.records`). */
-  records: PluginRecordsApi;
   nodes: {
     list(): InlineNodeSummary[];
     /**
