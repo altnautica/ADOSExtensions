@@ -142,3 +142,13 @@ panic = "abort"
 # in dev and test builds.
 [profile.dev.package.ados-scan2d]
 opt-level = 3
+
+# The reconstruction node's alignment and LiDAR-camera calibration tests run
+# dense solves and k-d tree searches that take minutes unoptimised.
+[profile.dev.package.reconstruct-node]
+opt-level = 3
+
+# Dependencies (nalgebra, kiddo, aprilgrid, ...) are built lightly optimised so
+# debug test runs do not crawl through unoptimised library code.
+[profile.dev.package."*"]
+opt-level = 1

@@ -15,10 +15,26 @@ name: typecheck
 # `dist/` present the SDK fails to resolve and the errors are meaningless.
 # Measured: 19 errors with `dist/` removed, 0 with it built.
 
+# Documentation-only changes cannot affect the type check.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "LICENSE*"
+      - ".github/ISSUE_TEMPLATE/**"
+      - "docs/**"
   pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "LICENSE*"
+      - ".github/ISSUE_TEMPLATE/**"
+      - "docs/**"
+
+# A newer push to the same ref supersedes a run still in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   typecheck:
