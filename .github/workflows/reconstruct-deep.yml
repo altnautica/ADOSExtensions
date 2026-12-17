@@ -43,14 +43,13 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo
-        uses: actions/cache@v4
+        # Dependencies only (workspace crates and incremental state are pruned),
+        # keyed by job, toolchain and lockfile with a prefix fallback; saved from
+        # main only so branch and pull-request runs never evict main's cache.
+        uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: arm64-reconstruct-deep-${{ hashFiles('Cargo.lock') }}
-          restore-keys: arm64-reconstruct-deep-
+          key: arm64-reconstruct-deep
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Fetch the COCO model when a source is configured
         id: model

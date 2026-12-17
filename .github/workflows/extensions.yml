@@ -179,6 +179,13 @@ jobs:
         if: matrix.ext == 'navigation'
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Cache cargo
+        if: matrix.ext == 'navigation'
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: navigation-tests
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
       - name: Rust tests
         if: matrix.ext == 'navigation'
         run: cargo test -p navigation

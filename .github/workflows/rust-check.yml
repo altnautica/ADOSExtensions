@@ -121,14 +121,13 @@ jobs:
           cargo install --locked cargo-zigbuild
 
       - name: Cache cargo
-        uses: actions/cache@v4
+        # Dependencies only (workspace crates and incremental state are pruned),
+        # keyed by job, toolchain and lockfile with a prefix fallback; saved from
+        # main only so branch and pull-request runs never evict main's cache.
+        uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: arm64-mapping-${{ hashFiles('Cargo.lock') }}
-          restore-keys: arm64-mapping-
+          key: arm64-mapping
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Clippy (deny warnings)
         run: cargo clippy ${WE_CRATES} --all-targets -- -D warnings
@@ -173,14 +172,13 @@ jobs:
           components: clippy
 
       - name: Cache cargo
-        uses: actions/cache@v4
+        # Dependencies only (workspace crates and incremental state are pruned),
+        # keyed by job, toolchain and lockfile with a prefix fallback; saved from
+        # main only so branch and pull-request runs never evict main's cache.
+        uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ matrix.os }}-workspace-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ matrix.os }}-workspace-
+          key: ${{ matrix.os }}-workspace
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Clippy (deny warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
