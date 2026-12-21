@@ -1,35 +1,21 @@
 # AGENTS.md - ADOSExtensions
 
-Agentic coding instructions for ADOS plugin extensions.
-
-## Purpose
-
-Work in this repository as an engineering agent for first-party ADOS
-extensions. Each extension can include a GCS half, an agent half, manifests,
-locales, tests, packaging output, and its own changelog. Keep extension
-contracts explicit and permission-scoped.
-
-## Read First
-
-- Check `git status --short` before edits and preserve unrelated changes.
-- Identify the extension being touched before changing shared workspace files.
-- Inspect that extension's manifest, source, tests, build output convention, and
-  changelog before editing.
-- Keep manifests accurate. Permissions must match the runtime surface the
-  extension actually uses.
-- Build and test only the changed extension unless shared tooling changed.
+Agent instructions for the first-party ADOS plugin extensions. Each extension
+can include a GCS half, an agent half, a manifest, locales, tests, packaging
+output and its own changelog. Identify the extension you are touching before
+changing shared workspace files, and build and test only that extension unless
+shared tooling changed.
 
 ## Stack and Commands
 
-- pnpm workspaces for TypeScript and React GCS halves.
-- Python 3.11 workspace support and a root Cargo workspace for agent halves.
-- Each extension owns its manifest, source, tests, build output, and changelog.
-- Common commands:
+pnpm workspaces for the TypeScript and React GCS halves; a uv workspace
+(Python 3.11) and a root Cargo workspace for the agent halves.
 
 ```bash
 pnpm install
+pnpm typecheck                     # first, across the workspace
 
-# GCS halves - one build + test pair per extension.
+# GCS halves: one build + test pair per extension.
 pnpm build:thermal-camera          pnpm test:thermal-camera
 pnpm build:mavlink-gimbal-v2       pnpm test:mavlink-gimbal-v2
 pnpm build:follow-me               pnpm test:follow-me
@@ -43,10 +29,9 @@ pnpm test:mapping-ui
 node scripts/lint-manifest.mjs extensions/<name>/manifest.yaml
 ```
 
-Python agent halves run from the uv workspace at the repo root. Run one
-extension at a time: several extensions use the same test-module basenames, so
-collecting two agent suites in a single pytest invocation is an import-file
-mismatch.
+Python agent halves run from the uv workspace at the repo root, one extension
+per pytest run: several extensions share test-module basenames, so collecting
+two agent suites in one invocation is an import-file mismatch.
 
 ```bash
 uv sync --all-packages --all-extras --group dev
@@ -57,133 +42,68 @@ uv run pytest extensions/thermal-camera-flir-lepton-usb/agent/tests
 ```
 
 Rust agent halves and the shared crates build against a sibling
-`ADOSDroneAgent` checkout:
-
-```bash
-cargo test -p navigation
-```
-
-Likewise `capture-service`, `capture-link`, `reconstruct-node`,
-`reconstruct-offload`, `ados-scan2d`, `ados-livemap` and `ados-voxmap`.
+`ADOSDroneAgent` checkout: `cargo test -p navigation`, and likewise
+`capture-service`, `capture-link`, `reconstruct-node`, `reconstruct-offload`,
+`ados-scan2d`, `ados-livemap` and `ados-voxmap`.
 
 Packing asserts both halves are present, so pack before you claim an extension
-ships:
-
-```bash
-./scripts/pack.sh <name>          # python or gcs-only extension
-./scripts/pack-rust.sh <name>     # rust agent half
-```
+ships: `./scripts/pack.sh <name>` (python or gcs-only) or
+`./scripts/pack-rust.sh <name>` (rust agent half).
 
 ## Repository Map
 
-- Thermal camera extension:
-  `extensions/thermal-camera-flir-lepton-usb/`
-- MAVLink gimbal extension:
-  `extensions/mavlink-gimbal-v2/`
-- Follow-me extension:
-  `extensions/follow-me/`
-- SIYI optical pod extension:
-  `extensions/siyi-pod/`
-- Navigation extension:
-  `extensions/navigation/`
-- Capture extension:
-  `extensions/capture/`
-- Reconstruct extension:
-  `extensions/reconstruct/`
-- Shared Rust crates (mapping wire contract, transport, pose, planar SLAM,
-  live map, voxel map): `crates/`
+- Extensions in `extensions/`: `thermal-camera-flir-lepton-usb/`,
+  `mavlink-gimbal-v2/`, `follow-me/`, `siyi-pod/`, `navigation/`, `capture/`,
+  `reconstruct/`. Inside each: `gcs/`, `agent/`, `locales/`, packaged output
+  `dist/`.
+- Shared Rust crates in `crates/` (mapping wire contract, transport, pose,
+  planar SLAM, live map, voxel map); Rust plugin notes in `docs/rust-plugins.md`.
 - Shared packages: `packages/mapping-ui/`, `packages/plugin-sdk/`,
-  `packages/extension-ui/`, `packages/create-ados-plugin/`
-- GCS halves: `extensions/*/gcs/`
-- Agent halves: `extensions/*/agent/`
-- Locales: `extensions/*/locales/`
-- Packaged output: `extensions/*/dist/`
-
-Do not commit generated archives unless the release workflow explicitly expects
-them.
+  `packages/extension-ui/`, `packages/create-ados-plugin/`.
+- Do not commit generated archives unless the release workflow expects them.
 
 ## Extension Rules
 
-- GCS halves should keep UI isolated to declared slots and avoid coupling to
-  host app internals.
-- Agent halves should validate inputs, enforce permissions, and fail closed
-  when hardware or services are unavailable.
-- Keep extension manifests, permissions, capabilities, version, changelog, and
-  docs aligned with actual behavior.
-- Treat the manifest as the public contract. Do not add runtime behavior that is
-  not represented there.
-- Keep each extension independently versioned and documented.
-- Keep hardware-aware code behind boundaries that can be tested without the
-  device attached.
-- Keep locale keys stable and update locale files when user-visible extension UI
-  changes.
-
-## Working in the Open
-
-This is a public, open-source repository. Every commit, diff, and branch is
-visible the moment it is pushed and stays in history permanently, so a mistake
-cannot be un-published by deleting it later. Review what a change actually
-contains before committing.
-
-- **Never commit secrets.** API keys, tokens, deploy keys, passwords, private
-  certificates, and `.env` files stay out of the tree. Generated secrets belong
-  only in gitignored files. If a secret does land in a commit, treat it as
-  compromised and rotate it.
-- **Never commit real deployment detail.** Hostnames, IP addresses, tunnel
-  names, device identifiers, and account names from a live setup are an attack
-  surface. Use placeholders such as `example-oem`, `cloud.example.com`,
-  `192.168.1.50`, and `mycompany-fleet`.
-- **Never commit other people's data.** Personal names, email addresses,
-  customer or employer names, real flight logs and GPS traces, and raw log
-  dumps that contain any of the above do not belong in a public repository.
-- **Tests and manifests are published too.** Fixtures, sample payloads, locale
-  files, and packaging metadata get the same care as source.
-- **Respect licensing when bringing in outside code.** Third-party source is
-  vendored into a vendor directory with its license intact and is never pasted
-  into our own modules.
-- **Keep contributions technical.** Architecture, APIs, commands, schemas,
-  configuration, hardware interfaces, deployment, and troubleshooting.
-  Commercial, pricing, or roadmap commentary does not belong in the codebase.
-- **Comments, log strings, commit messages, and PR titles are public too.** Keep
-  them bland, factual, and technical.
+- The manifest is the public contract: permissions, capabilities, version,
+  changelog and docs match actual runtime behavior, and no runtime behavior
+  exists that the manifest does not declare.
+- GCS halves keep UI inside declared slots and never couple to host app
+  internals.
+- Agent halves validate inputs, enforce permissions and fail closed when
+  hardware or services are unavailable; hardware-aware code sits behind
+  boundaries testable without the device.
+- Each extension is independently versioned and documented.
+- Locale keys stay stable; update locale files when user-visible UI changes.
 
 ## Verification
 
-- GCS half change: run that extension's `pnpm build:*` and `pnpm test:*`
-  command.
-- Agent half change: run focused Python tests for the changed agent package and
-  any lint/type checks already configured there.
-- Manifest or permission change: verify the manifest matches actual runtime
-  usage and that permission enforcement fails closed.
-- Locale or UI text change: verify locale files and rendered labels for the
-  changed extension.
-- Shared workspace change: run every affected extension build/test script.
+- GCS half: that extension's `pnpm build:<name>` and `pnpm test:<name>`.
+- Agent half: focused tests for the changed agent package plus its configured
+  lint and type checks.
+- Manifest or permission change: the manifest matches runtime usage and
+  enforcement fails closed.
+- Locale or UI text: locale files and rendered labels for the extension.
+- Shared workspace change: every affected extension's build and test.
+- Before finalizing, run `git diff --check` and report skipped checks.
+- Cross-repo: Mission Control host changes may need GCS half updates; Drone
+  Agent plugin host or permission changes may need agent half and manifest
+  updates; authoring, packaging or operator workflow changes may need the
+  public Documentation updated.
 
-Before finalizing, run `git diff --check` and report any skipped checks.
+## Working in the Open
 
-## Review Expectations
+This is a public repository: every commit, diff and branch is visible once
+pushed and stays in history. Review what a change contains before committing.
 
-When reviewing, list findings first and focus on permission mismatches, host
-contract coupling, unvalidated inputs, hardware fallback gaps, stale manifests,
-missing tests, broken packaging, and locale drift. Cite file and line
-references.
-
-For implementation work, keep changes within the touched extension unless shared
-tooling or host contracts require a broader update.
-
-## Cross-Repo Impact
-
-- Mission Control host changes may require GCS half updates.
-- Drone Agent plugin host or permission changes may require agent half and
-  manifest updates.
-- Extension authoring, packaging, or operator workflow changes may require
-  Documentation updates.
-
-## Related Public Projects
-
-- [ADOS Drone Agent](https://github.com/altnautica/ADOSDroneAgent) - agent
-  whose plugin host runs extension agent halves (Rust or Python).
-- [ADOS Mission Control](https://github.com/altnautica/ADOSMissionControlGCS) -
-  browser GCS runtime for extension UI halves.
-- [ADOS Documentation](https://github.com/altnautica/Documentation) - public
-  docs for plugin authoring and distribution.
+- No secrets (keys, tokens, passwords, certificates, `.env` files); generated
+  secrets live only in gitignored files, and a committed secret is rotated.
+- No real deployment detail (hostnames, IPs, tunnel names, device ids, account
+  names); use `example-oem`, `cloud.example.com`, `192.168.1.50`,
+  `mycompany-fleet`.
+- No other people's data: personal names, emails, customer or employer names,
+  real flight logs, GPS traces or raw log dumps. Fixtures, sample payloads,
+  locale files and packaging metadata are published too.
+- Third-party source is vendored with its license intact, never pasted into our
+  modules. Keep contributions technical: no commercial, pricing or roadmap
+  commentary. Comments, log strings, commit messages and PR titles stay bland
+  and factual.
