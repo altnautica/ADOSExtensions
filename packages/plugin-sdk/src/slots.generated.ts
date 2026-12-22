@@ -16,6 +16,7 @@ export const PLUGIN_SLOTS = [
   "flight.skill",
   "node.agent.page",
   "node.surface",
+  "node.home",
 ] as const;
 
 /** A slot name the host can mount. */

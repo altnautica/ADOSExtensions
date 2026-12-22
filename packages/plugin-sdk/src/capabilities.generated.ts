@@ -60,6 +60,7 @@ export const CAPABILITY_IDS = [
   "ui.slot.mission-template",
   "ui.slot.node-agent-page",
   "ui.slot.node-detail-tab",
+  "ui.slot.node-home",
   "ui.slot.node-surface",
   "ui.slot.notification-channel",
   "ui.slot.settings-section",
