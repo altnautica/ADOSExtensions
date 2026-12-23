@@ -284,15 +284,6 @@ describe("FollowMeTab", () => {
     expect(screen.getByTestId("fm-prompt-stop")).toBeTruthy();
   });
 
-  it("renders specs and live metrics with the generic detector", () => {
-    const h = harnessCtx();
-    render(<FollowMeTab ctx={h.ctx} followOverride={idleFollow} />);
-    expect(screen.getByTestId("fm-specs")).toBeTruthy();
-    expect(screen.getByTestId("fm-metrics")).toBeTruthy();
-    // The detector is a generic person/COCO model, never named weights.
-    expect(screen.getByText("Generic person / COCO model")).toBeTruthy();
-  });
-
   it("reflects the honest commanding flag and lock state from the read-back", () => {
     const h = harnessCtx();
     render(<FollowMeTab ctx={h.ctx} followOverride={commandingFollow} />);
@@ -376,23 +367,10 @@ describe("FollowMeTab", () => {
     expect(screen.queryByTestId("fm-hold-reason-row")).toBeNull();
   });
 
-  it("points to the native settings controls and edits no config from the iframe", () => {
+  it("shows no settings and sends nothing outside the hold prompt", () => {
     const h = harnessCtx();
-    render(<FollowMeTab ctx={h.ctx} followOverride={idleFollow} />);
-    // The settings moved to native `contributes.parameters`; the tab shows a
-    // hint and exposes no editable settings inputs.
-    expect(screen.getByTestId("fm-settings-hint")).toBeTruthy();
-    expect(screen.queryByTestId("fm-settings")).toBeNull();
-    expect(screen.queryByTestId("fm-follow-distance")).toBeNull();
-    // Outside the hold prompt the tab sends nothing.
-    const write = h.calls.find((c) => c.method === "command.send");
-    expect(write).toBeUndefined();
-  });
-
-  it("shows the recovery settings in effect", () => {
-    const h = harnessCtx();
-    render(<FollowMeTab ctx={h.ctx} followOverride={idleFollow} />);
-    expect(screen.getByTestId("fm-uncertain-mode").textContent).toBe("Keep following");
-    expect(screen.getByTestId("fm-predictive-search").textContent).toBe("On");
+    const { container } = render(<FollowMeTab ctx={h.ctx} followOverride={idleFollow} />);
+    expect(container.querySelector("input, select, button")).toBeNull();
+    expect(h.calls.find((c) => c.method === "command.send")).toBeUndefined();
   });
 });

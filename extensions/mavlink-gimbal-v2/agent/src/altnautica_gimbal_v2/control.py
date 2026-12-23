@@ -22,9 +22,9 @@ log = logging.getLogger("altnautica_gimbal_v2.plugin")
 _CONTROL_HZ = 5.0
 
 # How often the control loop refreshes the persistent state keys (``aim``,
-# ``rate_mode``). They change only on an operator toggle, so reading them once
-# a second instead of every tick (or every detection batch) keeps the idle
-# IPC load to the one-shot keys alone.
+# ``rate_mode``) and the operator's settings. They change only when somebody
+# changes them, so reading them once a second instead of every tick (or every
+# detection batch) keeps the idle IPC load low.
 _STATE_REFRESH_S = 1.0
 _STATE_KEYS = ("aim", "rate_mode")
 
@@ -62,7 +62,7 @@ class GimbalControlMixin:
     _last_rate_published: bool | None
     # Provided by the plugin class.
     _point_at: Callable[..., Awaitable[dict]]
-
+    _refresh_settings: Callable[[], Awaitable[None]]
 
     async def _control_loop(self) -> None:
         period = 1.0 / _CONTROL_HZ
@@ -103,7 +103,8 @@ class GimbalControlMixin:
 
     async def poll_control_once(self, now: float | None = None) -> None:
         """Fire any pending one-shot action and, at most once per
-        ``_STATE_REFRESH_S``, refresh the aim and rate-mode flags.
+        ``_STATE_REFRESH_S``, refresh the aim and rate-mode flags and the
+        operator's settings.
 
         Deterministic and idempotent so tests can drive it directly; ``now``
         (monotonic seconds) defaults to the clock.
@@ -116,6 +117,7 @@ class GimbalControlMixin:
         if last is None or now - last >= _STATE_REFRESH_S:
             self._state_refreshed_at = now
             await self._refresh_state(ctx)
+            await self._refresh_settings()
         for key in _ACTION_KEYS:
             try:
                 fired = bool(await ctx.config.get(key, False))

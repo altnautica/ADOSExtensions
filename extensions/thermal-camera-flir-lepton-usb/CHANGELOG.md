@@ -2,6 +2,19 @@
 
 All notable changes to the Thermal Camera FLIR Lepton USB UVC extension.
 
+## 1.5.0
+
+- The settings have their own cards: picture, highlighted range, spot meter,
+  temperature alarm and sensor. Before, only the palette and gain could be
+  set from the ground station.
+- The spot meter measures at the point you place. The agent used to measure
+  the middle of the frame whatever was stored.
+- Every setting is one flat key (`range_min_c`, `spot_x`,
+  `isotherm_lower_c`, `alarm_threshold_c` and so on), so the agent can check
+  each value. The nested forms, which had no control, are gone.
+- Removed settings that nothing read: automatic flat-field correction on
+  disarm and on an interval, and the histogram gain mode.
+
 ## 1.4.5
 
 - The agent half reads and writes its live per-node config through

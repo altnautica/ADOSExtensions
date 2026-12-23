@@ -72,11 +72,11 @@ function Row({ label, value }: RowProps): JSX.Element {
 }
 
 const card: CSSProperties = {
-  background: "var(--vn-surface, rgba(255,255,255,0.02))",
-  border: "1px solid var(--vn-border, rgba(255,255,255,0.08))",
+  background: "var(--bg-secondary, #101010)",
+  border: "1px solid var(--border-default, #222222)",
   borderRadius: "0.5rem",
   padding: "0.875rem 1rem",
-  color: "var(--vn-text, #ededed)",
+  color: "var(--text-primary, #EDEDED)",
   display: "flex",
   flexDirection: "column",
   gap: "0.625rem",
@@ -90,7 +90,7 @@ const heading: CSSProperties = {
   fontSize: "0.8125rem",
   fontWeight: 600,
   margin: 0,
-  color: "var(--vn-text-2, #b4b4b4)",
+  color: "var(--text-secondary, #B4B4B4)",
 };
 const rows: CSSProperties = {
   display: "grid",
@@ -102,11 +102,11 @@ const rowItem: CSSProperties = {
   justifyContent: "space-between",
   alignItems: "center",
   padding: "0.25rem 0",
-  borderBottom: "1px solid var(--vn-border, rgba(255,255,255,0.04))",
+  borderBottom: "1px solid var(--border-default, #222222)",
 };
 const rowLabel: CSSProperties = {
   fontSize: "0.75rem",
-  color: "var(--vn-text-muted, #94a3b8)",
+  color: "var(--text-secondary, #B4B4B4)",
 };
 const rowValue: CSSProperties = {
   fontSize: "0.8125rem",

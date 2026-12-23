@@ -338,43 +338,6 @@ describe("words through the locale", () => {
     );
   });
 
-  it("names the auto camera instead of the raw config value", () => {
-    const h = harness();
-    render(<FollowMeTab ctx={h.ctx} followOverride={following} />);
-    expect(screen.getByTestId("fm-camera").textContent).toBe(
-      "Auto (first detect camera)",
-    );
-  });
-
-  it("names the configured camera from the host roster as Name (id)", () => {
-    const h = harness();
-    render(<FollowMeTab ctx={h.ctx} followOverride={following} />);
-    act(() => {
-      h.pushEvent("config.changed", { designate_camera: "cam-front-0" });
-      h.pushEvent("cameras.changed", {
-        cameras: [
-          { id: "cam-front-0", name: "Front camera" },
-          { id: "cam-down-1", name: null },
-        ],
-      });
-    });
-    expect(screen.getByTestId("fm-camera").textContent).toBe(
-      "Front camera (cam-front-0)",
-    );
-  });
-
-  it("falls back to the camera id when the roster has no name for it", () => {
-    const h = harness();
-    render(<FollowMeTab ctx={h.ctx} followOverride={following} />);
-    act(() => {
-      h.pushEvent("config.changed", { designate_camera: "cam-down-1" });
-      h.pushEvent("cameras.changed", {
-        cameras: [{ id: "cam-down-1", name: null }],
-      });
-    });
-    expect(screen.getByTestId("fm-camera").textContent).toBe("cam-down-1");
-  });
-
   it("keys every unit template", () => {
     const en = enLocale as Record<string, string>;
     for (const key of [
@@ -403,7 +366,7 @@ describe("tone and style", () => {
     for (const phase of ["predicting", "repositioning", "searching"] as const) {
       expect(phaseColor(phase), phase).toContain("--hud-coast");
     }
-    expect(phaseColor("holding-await-operator")).toContain("--fm-error");
+    expect(phaseColor("holding-await-operator")).toContain("--status-error");
   });
 
   it("uses the host UI font and muted labels on every row", () => {
@@ -413,7 +376,7 @@ describe("tone and style", () => {
     expect(tab.style.fontFamily).toContain("system-ui");
     for (const label of ["Phase", "Lock state"]) {
       const el = screen.getByText(label) as HTMLElement;
-      expect(el.getAttribute("style") ?? "", label).toContain("--fm-text-muted");
+      expect(el.getAttribute("style") ?? "", label).toContain("--text-secondary");
     }
   });
 });

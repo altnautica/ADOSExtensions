@@ -1,3 +1,6 @@
 {
-  "hello.title": "Hello from a plugin"
+  "hello.title": "Hello from a plugin",
+  "settings.text.title": "Text",
+  "settings.text.description": "How the greeting looks.",
+  "settings.textSize": "Size"
 }

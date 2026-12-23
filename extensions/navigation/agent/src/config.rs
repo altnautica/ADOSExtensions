@@ -118,44 +118,28 @@ impl Topology {
     }
 }
 
-/// Camera capture settings.
+/// The camera optical flow is computed from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CameraConfig {
-    /// Vision-bus camera id the flow is computed from. Empty takes every
-    /// camera, which mixes frames when the agent captures more than one.
+    /// Vision-bus camera id. Empty or `auto` takes every camera, which mixes
+    /// frames when the agent captures more than one.
     pub camera_id: String,
-    pub device_path: String,
-    pub bus_type: String, // "uvc" | "csi"
     pub orientation: Orientation,
-    pub width: u32,
-    pub height: u32,
-    pub fps: u32,
 }
 
 impl CameraConfig {
-    /// The camera filter for the frame subscription: `None` when no id is
-    /// configured.
+    /// The camera filter for the frame subscription, reported to the GCS as
+    /// `recommendedCameraId`: `None` when no camera is picked.
     pub fn flow_camera(&self) -> Option<&str> {
-        (!self.camera_id.is_empty()).then_some(self.camera_id.as_str())
-    }
-
-    /// The camera reported to the GCS as `recommendedCameraId`: the flow
-    /// camera when one is configured, else the configured device path.
-    pub fn reported_camera(&self) -> &str {
-        self.flow_camera().unwrap_or(&self.device_path)
+        (!matches!(self.camera_id.as_str(), "" | "auto")).then_some(self.camera_id.as_str())
     }
 }
 
 impl Default for CameraConfig {
     fn default() -> Self {
         Self {
-            camera_id: String::new(),
-            device_path: "/dev/video0".to_string(),
-            bus_type: "uvc".to_string(),
+            camera_id: "auto".to_string(),
             orientation: Orientation::Auto,
-            width: 640,
-            height: 480,
-            fps: 30,
         }
     }
 }
@@ -164,8 +148,8 @@ impl Default for CameraConfig {
 #[derive(Debug, Clone, PartialEq)]
 pub struct RangefinderConfig {
     pub topology: Topology,
-    pub driver: String, // tfluna_uart | fc_relay
-    pub device: Option<String>,
+    /// Serial port of the companion's TF-Luna.
+    pub device: String,
     pub baud: u32,
 }
 
@@ -173,8 +157,7 @@ impl Default for RangefinderConfig {
     fn default() -> Self {
         Self {
             topology: Topology::Fc,
-            driver: "fc_relay".to_string(),
-            device: None,
+            device: "/dev/ttyUSB0".to_string(),
             baud: 115_200,
         }
     }
@@ -287,9 +270,9 @@ impl std::fmt::Display for ConfigError {
 impl std::error::Error for ConfigError {}
 
 impl NavigationConfig {
-    /// Parse + validate a config map. An empty map yields the defaults.
-    /// Unknown keys are ignored, so a stored config carrying keys an
-    /// older build offered still loads.
+    /// Parse + validate a config map of flat keys. An empty map yields the
+    /// defaults. Unknown keys are ignored, so a stored config carrying keys
+    /// an older build offered still loads.
     pub fn from_map(map: &BTreeMap<String, Value>) -> Result<Self, ConfigError> {
         let mut cfg = NavigationConfig::default();
 
@@ -299,36 +282,20 @@ impl NavigationConfig {
         if let Some(b) = map.get("active").and_then(Value::as_bool) {
             cfg.active = b;
         }
-        if let Some(v) = map.get("camera") {
-            cfg.camera = parse_camera(v)?;
-        }
-        if let Some(v) = map.get("rangefinder") {
-            cfg.rangefinder = parse_rangefinder(v)?;
-        }
-        if let Some(v) = map.get("firmware") {
-            cfg.firmware = parse_firmware(v)?;
-        }
+        cfg.camera = parse_camera(map)?;
+        cfg.rangefinder = parse_rangefinder(map)?;
+        cfg.firmware = parse_firmware(map)?;
         if let Some(q) = map.get("flow_quality_min").and_then(Value::as_i64) {
             cfg.flow_quality_min = q.clamp(0, 255) as i32;
         }
         if let Some(b) = map.get("outdoor").and_then(Value::as_bool) {
             cfg.outdoor = b;
         }
-        if let Some(v) = map.get("external_nav") {
-            cfg.external_nav = parse_external_nav(v)?;
-        }
-        if let Some(v) = map.get("obstacle") {
-            cfg.obstacle = parse_obstacle(v)?;
-        }
+        cfg.external_nav = parse_external_nav(map)?;
+        cfg.obstacle = parse_obstacle(map);
 
         cfg.validate()?;
         Ok(cfg)
-    }
-
-    /// Build from an rmpv `Value` map.
-    pub fn from_value(v: &Value) -> Result<Self, ConfigError> {
-        let map = value_to_map(v);
-        Self::from_map(&map)
     }
 
     fn validate(&self) -> Result<(), ConfigError> {
@@ -352,8 +319,8 @@ impl NavigationConfig {
             && self.external_nav.origin_lla.is_none()
         {
             return Err(ConfigError(
-                "Mode \"external_nav\" without external_nav.gps_primary needs \
-                 external_nav.origin_lla."
+                "Mode \"external_nav\" without external_nav.gps_primary needs the take-off \
+                 site: external_nav.origin_lat_deg, origin_lon_deg and origin_alt_m."
                     .to_string(),
             ));
         }
@@ -361,75 +328,40 @@ impl NavigationConfig {
     }
 }
 
-fn parse_camera(v: &Value) -> Result<CameraConfig, ConfigError> {
-    let map = value_to_map(v);
+fn parse_camera(map: &BTreeMap<String, Value>) -> Result<CameraConfig, ConfigError> {
     let mut cam = CameraConfig::default();
-    if let Some(s) = map.get("camera_id").and_then(Value::as_str) {
+    if let Some(s) = map.get("camera.camera_id").and_then(Value::as_str) {
         cam.camera_id = s.trim().to_string();
     }
-    if let Some(s) = map.get("device_path").and_then(Value::as_str) {
-        cam.device_path = s.to_string();
-    }
-    if let Some(s) = map.get("bus_type").and_then(Value::as_str) {
-        cam.bus_type = s.to_string();
-    }
-    if let Some(s) = map.get("orientation").and_then(Value::as_str) {
+    if let Some(s) = map.get("camera.orientation").and_then(Value::as_str) {
         cam.orientation = Orientation::parse(s)
             .ok_or_else(|| ConfigError(format!("unknown camera orientation {s:?}")))?;
-    }
-    if let Some(n) = map.get("width").and_then(Value::as_i64) {
-        cam.width = n.clamp(64, 4096) as u32;
-    }
-    if let Some(n) = map.get("height").and_then(Value::as_i64) {
-        cam.height = n.clamp(64, 4096) as u32;
-    }
-    if let Some(n) = map.get("fps").and_then(Value::as_i64) {
-        cam.fps = n.clamp(1, 240) as u32;
     }
     Ok(cam)
 }
 
-fn parse_rangefinder(v: &Value) -> Result<RangefinderConfig, ConfigError> {
-    let map = value_to_map(v);
+fn parse_rangefinder(map: &BTreeMap<String, Value>) -> Result<RangefinderConfig, ConfigError> {
     let mut rf = RangefinderConfig::default();
-    if let Some(s) = map.get("topology").and_then(Value::as_str) {
+    if let Some(s) = map.get("rangefinder.topology").and_then(Value::as_str) {
         rf.topology = Topology::parse(s)
             .ok_or_else(|| ConfigError(format!("unknown rangefinder topology {s:?}")))?;
     }
-    if let Some(s) = map.get("driver").and_then(Value::as_str) {
-        rf.driver = s.to_string();
+    if let Some(s) = map.get("rangefinder.device").and_then(Value::as_str) {
+        rf.device = s.trim().to_string();
     }
-    if let Some(s) = map.get("device").and_then(Value::as_str) {
-        rf.device = Some(s.to_string());
-    }
-    if let Some(n) = map.get("baud").and_then(Value::as_i64) {
+    if let Some(n) = map.get("rangefinder.baud").and_then(Value::as_i64) {
         rf.baud = n.clamp(1200, 1_000_000) as u32;
     }
     Ok(rf)
 }
 
-fn parse_firmware(v: &Value) -> Result<FirmwareConfig, ConfigError> {
-    let map = value_to_map(v);
+fn parse_firmware(map: &BTreeMap<String, Value>) -> Result<FirmwareConfig, ConfigError> {
     let mut fw = FirmwareConfig::default();
-    if let Some(s) = map.get("type").and_then(Value::as_str) {
+    if let Some(s) = map.get("firmware.type").and_then(Value::as_str) {
         fw.firmware =
             Firmware::parse(s).ok_or_else(|| ConfigError(format!("unknown firmware {s:?}")))?;
     }
     Ok(fw)
-}
-
-/// Coerce an rmpv map (or nil) into a string-keyed map for ergonomic
-/// field reads. Non-map values yield an empty map.
-pub(crate) fn value_to_map(v: &Value) -> BTreeMap<String, Value> {
-    let mut out = BTreeMap::new();
-    if let Value::Map(entries) = v {
-        for (k, val) in entries {
-            if let Some(key) = k.as_str() {
-                out.insert(key.to_string(), val.clone());
-            }
-        }
-    }
-    out
 }
 
 #[cfg(test)]

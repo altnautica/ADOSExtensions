@@ -231,7 +231,9 @@ impl Reconciler {
                 TARGET_BUDGET_MS,
                 Arc::new(SdkDetectionPublisher::new(self.host.clone())),
             );
-            let primary = config_string(self.host.as_ref(), CAMERA_KEY).await;
+            let primary = config_string(self.host.as_ref(), CAMERA_KEY)
+                .await
+                .filter(|c| c != "auto");
             let cameras = main_leg_cameras(primary.as_deref());
             let cfg = match geometry.start(self.host.as_ref(), cameras).await {
                 Some(rx) => cfg.with_camera_geometry(rx),

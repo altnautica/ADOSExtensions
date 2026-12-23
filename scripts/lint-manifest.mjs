@@ -42,6 +42,11 @@
  *      (packages/plugin-sdk/schema/plugin-manifest.schema.json, the agent's
  *      schema), in its canonical form: objects for permissions and services,
  *      hyphenated profile names, typed MCP tools and host slot names.
+ *   9. settings the panel would work around in silence (lint-settings.mjs): a
+ *      group without a section, a string missing from locales/en.json, an
+ *      unknown drawing kind or role, a binding, condition or preset naming a
+ *      parameter nobody declares, a value outside its schema, and a setting
+ *      with neither a default nor `unset`.
  *
  * `--self-test` runs every case under scripts/lint-fixtures/: each case is
  * the `base/` extension overlaid with the case's own files, and its
@@ -64,9 +69,12 @@ import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
 import YAML from "yaml";
 
+import { loadVisualRoles, settingsFailures } from "./lint-settings.mjs";
+
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CATALOG_PATH = join(REPO_ROOT, "packages", "plugin-sdk", "src", "capabilities.generated.ts");
 const SCHEMA_PATH = join(REPO_ROOT, "packages", "plugin-sdk", "schema", "plugin-manifest.schema.json");
+const SETTINGS_PATH = join(REPO_ROOT, "packages", "plugin-sdk", "src", "settings.ts");
 const DOCS_HOST = "https://docs.altnautica.com/";
 
 let schemaValidator = null;
@@ -441,6 +449,19 @@ export function lintManifest(manifestPath, { catalog, docsRoot }) {
       }
     }
   }
+
+  // -- 9: the settings panel -----------------------------------------------
+
+  const localePath = join(extDir, "locales", "en.json");
+  failures.push(
+    ...settingsFailures(contributes, {
+      strings: existsSync(localePath) ? JSON.parse(readFileSync(localePath, "utf8")) : {},
+      schemaKeys: existsSync(schemaPath)
+        ? new Set(Object.keys(JSON.parse(readFileSync(schemaPath, "utf8")).properties ?? {}))
+        : null,
+      roles: loadVisualRoles(SETTINGS_PATH),
+    }),
+  );
 
   return { failures, notes };
 }

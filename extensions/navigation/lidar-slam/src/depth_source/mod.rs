@@ -313,7 +313,7 @@ pub fn open(s: &DepthSettings) -> Result<Option<Box<dyn DepthSource>>, DepthSour
                 camera: s.vision_camera.clone(),
                 max_fit_age_ms: s.vision_max_fit_age_ms,
                 extrinsic,
-                frame_mount: s.extrinsic.rpy_deg.is_none() && s.extrinsic.quat_wxyz.is_none(),
+                frame_mount: !s.extrinsic.is_turned(),
             },
         )?))),
     }

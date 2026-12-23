@@ -35,7 +35,7 @@ export function InavVisionParams({ ctx }: { ctx: PluginContext }): JSX.Element {
 
 const noteList: CSSProperties = {
   fontSize: "0.75rem",
-  color: "var(--vn-text-3, #94a3b8)",
+  color: "var(--text-secondary, #B4B4B4)",
   margin: 0,
   paddingLeft: "1.25rem",
 };

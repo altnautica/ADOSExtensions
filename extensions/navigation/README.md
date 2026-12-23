@@ -128,7 +128,7 @@ at the take-off site (ArduPilot 4.7 and later), or before 4.7
 
 The plugin asks for the origin every 5 s until the flight controller
 reports one. It sends `SET_GPS_GLOBAL_ORIGIN` from
-`external_nav.origin_lla` only as a last resort: when the flight
+`external_nav.origin_*` only as a last resort: when the flight
 controller has none 5 s after it boots (a heartbeat after 3 s of silence
 is a new boot), is disarmed, GPS is not primary, and the flight
 controller's `EK3_SRC{extnav_set}_POSXY` reads 6 (ExternalNav); while
@@ -143,7 +143,7 @@ that parameter is unread no origin is sent.
 - `ekf_origin`: waits until the flight controller reports an origin;
   blocks when the origin the plugin sent arrived after a compass-yaw
   alignment with `COMPASS_AUTODEC` on, or when a boot-time `AHRS_ORIGIN`
-  is more than 1 km from `origin_lla`.
+  is more than 1 km from the stored take-off site.
 - `fc_params`: reads `VISO_TYPE`, `VISO_DELAY_MS`, `COMPASS_AUTODEC`,
   `AHRS_OPTIONS`, `AHRS_ORIGIN_LAT/LON`, `EK3_MAG_EF_LIM` and the
   source-set parameters (every 10 s while any is missing), then blocks on
@@ -447,8 +447,12 @@ navigation is required.
 
 ## Configuration
 
-See `config-schema.json` for the per-drone configuration form. Key
-fields:
+The settings stand on the extension's Agent page, drawn by the GCS from
+the manifest; `config-schema.json` lists the same keys. Each is one flat
+key. A drone that ran a version before 1.1.0 may hold some of them nested
+in maps (`external_nav`, `navigation.lidar` and so on); they are moved to
+their own keys the first time this version starts.
+
 
 - `mode`: one of `off` (default), `optical_flow`,
   `optical_flow_degraded`, `external_nav`.
@@ -456,16 +460,15 @@ fields:
   navigation.
 - `flow_quality_min`: flow quality gate, 0-255 (default 50).
 - `outdoor`: allow the GPS altitude rung (default `false`).
-- `camera`: recommended device path, bus type (`uvc` or `csi`),
-  orientation, resolution, and frame rate.
-- `rangefinder`: topology (`companion`, `fc` (default), `none`), driver
-  (`fc_relay` (default) or `tfluna_uart`), optional serial device,
-  baud.
+- `camera.camera_id`: the camera optical flow reads (`auto` takes every
+  camera), and `camera.orientation`.
+- `rangefinder.topology`: `fc` (default), `companion` (a TF-Luna on
+  `rangefinder.device` at `rangefinder.baud`) or `none`.
 - `firmware.type`: `ardupilot`, `px4`, or `inav`.
-- `external_nav`: `pose_topic`, `origin_lla` (`[lat, lon, alt_m]`,
-  required in `external_nav` unless `gps_primary`), `rate_hz`,
-  `extnav_set`, `fallback_set`, `gps_primary`.
-- `obstacle`: `enabled` (default `false`), `scan_topic`, `sectors`,
+- `external_nav.*`: `pose_topic`, `origin_lat_deg`, `origin_lon_deg` and
+  `origin_alt_m` (all three required in `external_nav` unless
+  `gps_primary`), `rate_hz`, `extnav_set`, `fallback_set`, `gps_primary`.
+- `obstacle.*`: `enabled` (default `true`), `scan_topic`, `sectors`,
   `rate_hz`.
 
 The agent reads these keys live from the per-drone store once a second
@@ -477,8 +480,8 @@ reads its own keys every 5 s and restarts its run on a change:
 | `navigation.map_placement` | Where the heavy map is built: `onboard` (5 cm sweep cloud on the drone), `stream` (placed scans stream to a reconstruction node on `plugin.navigation.scan_polar`; the drone keeps a 20 cm cloud), `post_flight` (record, upload after landing), `hybrid` (10 cm on board plus the post-flight upload; default). The navigation map and the live occupancy always stay on board |
 | `navigation.memory_budget_mb` | RAM the live map may hold (sweep cloud 60 %, occupancy 40 %); unset, 80 % of this extension's memory cap. A full sweep cloud doubles its voxel (`sweep_cloud_coarsened`) |
 | `navigation.pose_provider` | Pose provider: `auto` (default), `vio` (on-device visual-inertial), `lidar` (on-device LiDAR odometry: 2D scan matching for a planar LiDAR, KISS-ICP for a 3D one) or `off`. `auto` picks `lidar` when the rig has the configured LiDAR and IMU (on a drone too, where the LiDAR pose is the navigation source the flight controller fuses), else on a Visor `vio` with a front stereo pair and IMU, else none |
-| `navigation.lidar` | LiDAR input: `lidar_id` (rig sensor; its `lidar.model` picks the driver, `rplidar-c1` or `livox-mid360`), `imu` (the rig IMU a planar LiDAR is levelled with; `fc`, for a companion without an IMU, takes the flight controller's `RAW_IMU` gyro with gravity in the FC's reported attitude as the specific force (until `RAW_IMU` arrives, the attitude's roll and pitch only, never its yaw, which under external navigation is the matcher's own heading fed back; the matcher learns the gyro's z bias from the scans; the planar pose is degraded while the feed is that stand-in, or `RAW_IMU` stalls for over 250 ms or arrives under 40 Hz, logged as `nav_imu_feed_degraded`) and, when the FC has a flow sensor, its `OPTICAL_FLOW` (quality 128 and up) times its downward `DISTANCE_SENSOR` range as the ground velocity the matcher follows along a corridor the scans leave unconstrained; each sample reaches the matcher as its message arrives), and per-driver blocks `rplidar` (`device`: serial port, `tcp:<host>:<port>` or `auto`; `baud`) and `livox` (`sdk_library`, `host_ip`, `lidar_ips`). A planar LiDAR's matcher also takes the FC's EKF height and climb rate (`LOCAL_POSITION_NED`): it neither matches nor maps while the scan plane climbs or descends faster than 0.15 m/s, riding the IMU heading and the flow velocity, and keeps each submap to 0.3 m of height, since a planar scan cuts sloped walls at a different outline at every height |
-| `navigation.depth` | Depth camera input: `source` (`off`, default; `realsense`, an Intel RealSense D435i or D455 through the `librealsense2` payload, depth at `realsense.width` × `realsense.height`, 848×480 or 640×480, and `realsense.fps`, 15 or 30, `realsense.serial` picking one camera; `we`, the World Engine depth stream, `ADOSDEPTH1` frames over UDP from `we_host` on `we_port`, 7810 plus the vehicle's SITL lease, subscribed every second; `vision`, the vision engine's metric camera depth, `vision.depth.v2` on the plugin bus, from the camera named in `vision_camera` (required), on which the service holds a depth lease while it runs, a frame mapped only while its scale fit is under `vision_max_fit_age_ms` old, 2000, and has inliers, the rest counted `unscaled`), and `extrinsic`, the camera's mount: `translation_m` in body forward-right-down from the body origin, and `rpy_deg` (roll, pitch, yaw, Z-Y-X; all zero looks forward, pitch -90 straight down) or `quat_wxyz`, not both; for `vision` without either, the pitch the engine reports. A RealSense needs the `hardware.usb` grant and `vision` the `vision.depth.read` grant; a missing library, camera or grant leaves the source unavailable and never stops the service |
+| `navigation.lidar.*` | LiDAR input: `lidar_id` (rig sensor; its `lidar.model` picks the driver, `rplidar-c1` or `livox-mid360`), `imu` (the rig IMU a planar LiDAR is levelled with; `fc`, for a companion without an IMU, takes the flight controller's `RAW_IMU` gyro with gravity in the FC's reported attitude as the specific force (until `RAW_IMU` arrives, the attitude's roll and pitch only, never its yaw, which under external navigation is the matcher's own heading fed back; the matcher learns the gyro's z bias from the scans; the planar pose is degraded while the feed is that stand-in, or `RAW_IMU` stalls for over 250 ms or arrives under 40 Hz, logged as `nav_imu_feed_degraded`) and, when the FC has a flow sensor, its `OPTICAL_FLOW` (quality 128 and up) times its downward `DISTANCE_SENSOR` range as the ground velocity the matcher follows along a corridor the scans leave unconstrained; each sample reaches the matcher as its message arrives), and per driver `rplidar.device` (serial port, `tcp:<host>:<port>` or `auto`), `rplidar.baud`, `livox.sdk_library`, `livox.host_ip` and `livox.lidar_ips` (separated by commas). A planar LiDAR's matcher also takes the FC's EKF height and climb rate (`LOCAL_POSITION_NED`): it neither matches nor maps while the scan plane climbs or descends faster than 0.15 m/s, riding the IMU heading and the flow velocity, and keeps each submap to 0.3 m of height, since a planar scan cuts sloped walls at a different outline at every height |
+| `navigation.depth.*` | Depth camera input: `source` (`off`, default; `realsense`, an Intel RealSense D435i or D455 through the `librealsense2` payload, depth at `realsense.width`, 848 (×480) or 640 (×480), and `realsense.fps`, 15 or 30, `realsense.serial` picking one camera; `we`, the World Engine depth stream, `ADOSDEPTH1` frames over UDP from `we_host` on `we_port`, 7810 plus the vehicle's SITL lease, subscribed every second; `vision`, the vision engine's metric camera depth, `vision.depth.v2` on the plugin bus, from the camera named in `vision_camera` (required), on which the service holds a depth lease while it runs, a frame mapped only while its scale fit is under `vision_max_fit_age_ms` old, 2000, and has inliers, the rest counted `unscaled`), and `extrinsic.*`, the camera's mount: `x_m`, `y_m` and `z_m` in body forward-right-down from the body origin, and `roll_deg`, `pitch_deg` and `yaw_deg` (Z-Y-X; all zero looks forward, pitch -90 straight down); for `vision` without an angle, the pitch the engine reports. A RealSense needs the `hardware.usb` grant and `vision` the `vision.depth.read` grant; a missing library, camera or grant leaves the source unavailable and never stops the service |
 | `navigation.pose_publish_interval_ms` | Interval between published navigation poses in the poses' own measurement time, in ms (100; 33 for 30 Hz, bounded by the provider's own rate). Kept on average; a pose up to half an interval early is published, so a provider at exactly the interval loses none. Poses are polled every 10 ms and published as soon as the gate allows |
 | `navigation.takeoff_heading_deg` | The heading the vehicle faces where it starts, degrees clockwise from true north. Set, the navigation map's north is latched from it once at the first pose and never taken from the flight controller (pose `north: declared`), so the flight controller may take its yaw from the map (ArduPilot `EK3_SRCn_YAW` 6). Unset (default), the north follows the flight controller's heading until take-off (`north: fc_heading`), which must then not be the EKF's yaw source |
 

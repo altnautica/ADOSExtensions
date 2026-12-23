@@ -142,17 +142,17 @@ const ICONS: Record<PreArmCheckSeverity, string> = {
   blocking: "✕",
 };
 
-const OK = "var(--vn-ok, #34d399)";
-const WARN = "var(--vn-warn, #f59e0b)";
-const ERROR = "var(--vn-error, #ef4444)";
-const MUTED = "var(--vn-muted, #6b7280)";
+const OK = "var(--status-success, #22C55E)";
+const WARN = "var(--status-warning, #F59E0B)";
+const ERROR = "var(--status-error, #F25050)";
+const MUTED = "var(--text-tertiary, #909090)";
 
 const card: CSSProperties = {
-  background: "var(--vn-surface, rgba(255,255,255,0.02))",
-  border: "1px solid var(--vn-border, rgba(255,255,255,0.08))",
+  background: "var(--bg-secondary, #101010)",
+  border: "1px solid var(--border-default, #222222)",
   borderRadius: "0.5rem",
   padding: "0.875rem 1rem",
-  color: "var(--vn-text, #ededed)",
+  color: "var(--text-primary, #EDEDED)",
   display: "flex",
   flexDirection: "column",
   gap: "0.5rem",
@@ -166,7 +166,7 @@ const heading: CSSProperties = {
   fontSize: "0.8125rem",
   fontWeight: 600,
   margin: 0,
-  color: "var(--vn-text-2, #b4b4b4)",
+  color: "var(--text-secondary, #B4B4B4)",
 };
 const armablePill = (color: string): CSSProperties => ({
   display: "inline-flex",
@@ -199,11 +199,11 @@ const row: CSSProperties = {
 };
 const hintStyle: CSSProperties = {
   margin: 0,
-  color: "var(--vn-text-3, #94a3b8)",
+  color: "var(--text-secondary, #B4B4B4)",
   fontSize: "0.8125rem",
 };
 const detailStyle: CSSProperties = {
-  color: "var(--vn-text-3, #94a3b8)",
+  color: "var(--text-secondary, #B4B4B4)",
   fontSize: "0.75rem",
   marginLeft: "1.25rem",
 };

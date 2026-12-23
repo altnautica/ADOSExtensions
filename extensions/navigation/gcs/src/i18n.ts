@@ -23,7 +23,11 @@ function flattenLocale(tree: LocaleTree, prefix: string): Record<string, string>
   return out;
 }
 
-export const FLAT_LOCALE = flattenLocale(en as LocaleTree, "navigation.");
+/** The page's own words. The manifest's (`settings.*`) are the host's to show. */
+export const FLAT_LOCALE = flattenLocale(
+  Object.fromEntries(Object.entries(en as LocaleTree).filter(([key]) => !key.startsWith("settings."))),
+  "navigation.",
+);
 
 export type TFn = PluginContext["i18n"]["t"];
 export type TrVars = Record<string, string | number>;

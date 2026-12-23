@@ -318,7 +318,7 @@ fn identity_mount_maps_optical_axes_to_frd() {
 }
 
 fn depth(v: Value) -> Result<DepthSettings, ados_mapping_pose::config::ConfigError> {
-    resolve(&BTreeMap::from([(KEY.to_string(), v)]), KEY)
+    resolve(&ados_mapping_pose::config::flat(KEY, &v), KEY)
 }
 
 #[test]
@@ -330,7 +330,7 @@ fn config_defaults_off_and_validates() {
 
     let we = depth(json!({
         "source": "we", "we_host": "192.0.2.1", "we_port": 7811,
-        "extrinsic": {"translation_m": [0.13, 0.0, 0.0], "rpy_deg": [0.0, -20.0, 0.0]}
+        "extrinsic": {"x_m": 0.13, "pitch_deg": -20.0}
     }))
     .unwrap();
     assert_eq!((we.source, we.we_port), (DepthSourceKind::We, 7811));
@@ -352,15 +352,7 @@ fn config_defaults_off_and_validates() {
             json!({"source": "realsense", "realsense": {"fps": 60}}),
             "fps",
         ),
-        (
-            json!({"extrinsic": {"rpy_deg": [0, 0, 0], "quat_wxyz": [1, 0, 0, 0]}}),
-            "not both",
-        ),
-        (
-            json!({"extrinsic": {"quat_wxyz": [0, 0, 0, 0]}}),
-            "unit quaternion",
-        ),
-        (json!({"extrinsic": {"translation_m": [50, 0, 0]}}), "10 m"),
+        (json!({"extrinsic": {"x_m": 50}}), "10 m"),
     ] {
         let e = depth(v.clone()).unwrap_err();
         assert_eq!(e.key, KEY);

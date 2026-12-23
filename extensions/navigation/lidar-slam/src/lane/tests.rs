@@ -13,7 +13,6 @@ use ados_mapping_protocol::capture::{
 
 use super::*;
 use crate::publish::Event;
-use crate::settings::KEY_LIDAR;
 
 /// A LiDAR pose fed by the test: the run's provider is the LiDAR one.
 #[derive(Default)]
@@ -34,7 +33,7 @@ pub(super) fn deps(
     pose: Option<Arc<dyn PoseProvider>>,
     planar: bool,
 ) -> (LaneDeps, mpsc::Receiver<Event>) {
-    let values = BTreeMap::from([(KEY_LIDAR.to_string(), serde_json::json!({ "imu": "fc" }))]);
+    let values = BTreeMap::from([("navigation.lidar.imu".to_string(), "fc".into())]);
     let cfg = NavConfig::from_values(&values).unwrap();
     let (out, rx) = Publisher::new();
     let (_bus_tx, bus_rx) = mpsc::channel(4);

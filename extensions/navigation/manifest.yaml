@@ -1,7 +1,7 @@
 schema_version: 3
 id: com.altnautica.navigation
 name: "ADOS Navigation"
-version: "1.0.3"
+version: "1.1.0"
 description: "GNSS-denied navigation: optical flow, LiDAR SLAM and VIO poses, a live occupancy map, and the external-navigation bridge to the flight controller."
 description_long: |
   Lets the drone hold position when GPS is unreliable — indoors, under bridges, in urban canyons. A downward camera and the flight controller's gyro feed a 30 Hz angular-flow measurement over MAVLink, so position-hold, loiter, and missions keep working unchanged.
@@ -168,22 +168,22 @@ agent:
   # workflow writes the real source, sha256 and size_bytes.
   payloads:
     - path: bin/aarch64-linux/navigation
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.0.3/navigation-aarch64-linux"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.1.0/navigation-aarch64-linux"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: aarch64-linux
     - path: bin/x86_64-linux/navigation
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.0.3/navigation-x86_64-linux"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.1.0/navigation-x86_64-linux"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: x86_64-linux
     - path: bin/aarch64-linux/navigation-lidar-slam
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.0.3/navigation-lidar-slam-aarch64-linux"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.1.0/navigation-lidar-slam-aarch64-linux"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: aarch64-linux
     - path: bin/x86_64-linux/navigation-lidar-slam
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.0.3/navigation-lidar-slam-x86_64-linux"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.1.0/navigation-lidar-slam-x86_64-linux"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: x86_64-linux
@@ -192,35 +192,35 @@ agent:
     # the Livox SDK2 library a Mid-360 is driven through (every arch, drone
     # and visor), and the KISS-ICP runtime a 3D LiDAR's odometry runs on.
     - path: bin/x86_64-linux/basalt-ados
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.0.3/navigation-basalt-ados-x86_64-linux"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.1.0/navigation-basalt-ados-x86_64-linux"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: x86_64-linux
     - path: bin/x86_64-linux/LICENSE-basalt-ados.txt
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.0.3/navigation-basalt-ados-LICENSES-x86_64-linux"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.1.0/navigation-basalt-ados-LICENSES-x86_64-linux"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: x86_64-linux
     - path: lib/x86_64-linux/liblivox_lidar_sdk_shared.so
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.0.3/navigation-livox-sdk2-x86_64-linux.so"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.1.0/navigation-livox-sdk2-x86_64-linux.so"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: x86_64-linux
       profiles: [drone, visor]
     - path: lib/x86_64-linux/LICENSE-livox-sdk2.txt
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.0.3/navigation-livox-sdk2-LICENSE-x86_64-linux"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.1.0/navigation-livox-sdk2-LICENSE-x86_64-linux"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: x86_64-linux
       profiles: [drone, visor]
     - path: lib/aarch64-linux/liblivox_lidar_sdk_shared.so
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.0.3/navigation-livox-sdk2-aarch64-linux.so"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.1.0/navigation-livox-sdk2-aarch64-linux.so"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: aarch64-linux
       profiles: [drone, visor]
     - path: lib/aarch64-linux/LICENSE-livox-sdk2.txt
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.0.3/navigation-livox-sdk2-LICENSE-aarch64-linux"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.1.0/navigation-livox-sdk2-LICENSE-aarch64-linux"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: aarch64-linux
@@ -228,25 +228,25 @@ agent:
     # librealsense2, the RealSense depth camera library (every arch, drone
     # and visor; loads the board's libusb-1.0).
     - path: lib/x86_64-linux/librealsense2.so
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.0.3/navigation-librealsense2-x86_64-linux.so"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.1.0/navigation-librealsense2-x86_64-linux.so"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: x86_64-linux
       profiles: [drone, visor]
     - path: lib/x86_64-linux/LICENSE-librealsense2.txt
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.0.3/navigation-librealsense2-LICENSE-x86_64-linux"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.1.0/navigation-librealsense2-LICENSE-x86_64-linux"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: x86_64-linux
       profiles: [drone, visor]
     - path: lib/aarch64-linux/librealsense2.so
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.0.3/navigation-librealsense2-aarch64-linux.so"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.1.0/navigation-librealsense2-aarch64-linux.so"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: aarch64-linux
       profiles: [drone, visor]
     - path: lib/aarch64-linux/LICENSE-librealsense2.txt
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.0.3/navigation-librealsense2-LICENSE-aarch64-linux"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.1.0/navigation-librealsense2-LICENSE-aarch64-linux"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: aarch64-linux
@@ -255,14 +255,14 @@ agent:
     # with the locked odometry wheels and their licences (LICENSES.txt),
     # unpacked into the install tree, so the odometry runs offline.
     - path: lib/aarch64-linux/kiss-icp-runtime
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.0.3/navigation-kiss-icp-runtime-aarch64-linux.zip"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.1.0/navigation-kiss-icp-runtime-aarch64-linux.zip"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: aarch64-linux
       profiles: [drone, visor]
       unpack: zip
     - path: lib/x86_64-linux/kiss-icp-runtime
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.0.3/navigation-kiss-icp-runtime-x86_64-linux.zip"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/navigation-v1.1.0/navigation-kiss-icp-runtime-x86_64-linux.zip"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: x86_64-linux
@@ -377,5 +377,408 @@ gcs:
         default_binding: { key: "shift+n" }
         activation: { via: config, config_key: active }
         state: { via: event, topic: "navigation.engage" }
+    # The settings of the Navigation page. The agent half restarts on a change
+    # and the lidar-slam service restarts its run, each within two seconds.
+    settings:
+      - id: pose
+        title: "settings.pose.title"
+        description: "settings.pose.description"
+        icon: compass
+        order: 10
+        page: navigation
+      - id: fusion
+        title: "settings.fusion.title"
+        description: "settings.fusion.description"
+        icon: navigation
+        order: 20
+        page: navigation
+        profile: [drone]
+      - id: flow
+        title: "settings.flow.title"
+        description: "settings.flow.description"
+        icon: camera
+        order: 30
+        page: navigation
+        profile: [drone]
+      - id: obstacle
+        title: "settings.obstacle.title"
+        description: "settings.obstacle.description"
+        icon: radar
+        order: 40
+        page: navigation
+        profile: [drone]
+      - id: voxmap
+        title: "settings.voxmap.title"
+        description: "settings.voxmap.description"
+        icon: box
+        order: 50
+        page: navigation
+      - id: depth
+        title: "settings.depth.title"
+        description: "settings.depth.description"
+        icon: scan-eye
+        order: 60
+        page: navigation
+        visual: { kind: camera-cone, bind: { elevation: "navigation.depth.extrinsic.pitch_deg" } }
+      - id: lidar
+        title: "settings.lidar.title"
+        description: "settings.lidar.description"
+        icon: radar
+        order: 70
+        page: navigation
+        collapsed: true
+      - id: vio
+        title: "settings.vio.title"
+        description: "settings.vio.description"
+        icon: glasses
+        order: 80
+        page: navigation
+        collapsed: true
+    parameters:
+      - key: navigation.pose_provider
+        binding: plugin.config
+        schema: { type: string, enum: [auto, lidar, vio, "off"], default: auto }
+        ui:
+          widget: enum
+          label: "settings.pose.poseProvider.label"
+          help: "settings.pose.poseProvider.help"
+          group: pose
+          order: 1
+          options:
+            - { value: auto, label: "settings.pose.poseProvider.auto" }
+            - { value: lidar, label: "settings.pose.poseProvider.lidar" }
+            - { value: vio, label: "settings.pose.poseProvider.vio" }
+            - { value: "off", label: "settings.pose.poseProvider.off" }
+      - key: navigation.takeoff_heading_deg
+        binding: plugin.config
+        schema: { type: number, minimum: -360, maximum: 360 }
+        ui: { widget: angle, label: "settings.pose.takeoffHeadingDeg.label", help: "settings.pose.takeoffHeadingDeg.help", group: pose, order: 2, unit: deg, unset: "settings.pose.takeoffHeadingDeg.unset" }
+      - key: navigation.map_placement
+        binding: plugin.config
+        schema: { type: string, enum: [hybrid, onboard, stream, post_flight], default: hybrid }
+        ui:
+          widget: cards
+          label: "settings.pose.mapPlacement.label"
+          group: pose
+          order: 3
+          options:
+            - { value: hybrid, label: "settings.pose.mapPlacement.hybrid", description: "settings.pose.mapPlacement.hybridText" }
+            - { value: onboard, label: "settings.pose.mapPlacement.onboard", description: "settings.pose.mapPlacement.onboardText" }
+            - { value: stream, label: "settings.pose.mapPlacement.stream", description: "settings.pose.mapPlacement.streamText" }
+            - { value: post_flight, label: "settings.pose.mapPlacement.postFlight", description: "settings.pose.mapPlacement.postFlightText" }
+      - key: navigation.memory_budget_mb
+        binding: plugin.config
+        schema: { type: integer, minimum: 16, maximum: 65536 }
+        ui: { widget: number, label: "settings.pose.memoryBudgetMb.label", group: pose, order: 4, unit: "MB", unset: "settings.pose.memoryBudgetMb.unset" }
+      - key: navigation.pose_publish_interval_ms
+        binding: plugin.config
+        schema: { type: integer, minimum: 0, maximum: 1000, default: 100 }
+        ui: { widget: number, label: "settings.pose.posePublishIntervalMs.label", help: "settings.pose.posePublishIntervalMs.help", group: pose, order: 5, unit: ms }
+      - key: mode
+        binding: plugin.config
+        schema: { type: string, enum: ["off", optical_flow, optical_flow_degraded, external_nav], default: "off" }
+        ui:
+          widget: cards
+          label: "settings.fusion.mode.label"
+          group: fusion
+          order: 6
+          options:
+            - { value: "off", label: "settings.fusion.mode.off", description: "settings.fusion.mode.offText" }
+            - { value: optical_flow, label: "settings.fusion.mode.opticalFlow", description: "settings.fusion.mode.opticalFlowText" }
+            - { value: optical_flow_degraded, label: "settings.fusion.mode.opticalFlowDegraded", description: "settings.fusion.mode.opticalFlowDegradedText" }
+            - { value: external_nav, label: "settings.fusion.mode.externalNav", description: "settings.fusion.mode.externalNavText" }
+      - key: firmware.type
+        binding: plugin.config
+        schema: { type: string, enum: [ardupilot, px4, inav], default: ardupilot }
+        ui:
+          widget: segmented
+          label: "settings.fusion.firmwareType.label"
+          group: fusion
+          order: 7
+          options:
+            - { value: ardupilot, label: "ArduPilot" }
+            - { value: px4, label: "PX4" }
+            - { value: inav, label: iNav }
+      - key: external_nav.gps_primary
+        binding: plugin.config
+        schema: { type: boolean, default: false }
+        ui: { widget: boolean, label: "settings.fusion.externalNavGpsPrimary.label", help: "settings.fusion.externalNavGpsPrimary.help", group: fusion, order: 8, visible_if: { key: mode, equals: external_nav } }
+      - key: external_nav.origin_lat_deg
+        binding: plugin.config
+        schema: { type: number, minimum: -90, maximum: 90 }
+        ui: { widget: number, label: "settings.fusion.externalNavOriginLatDeg.label", help: "settings.fusion.externalNavOriginLatDeg.help", group: fusion, order: 9, unit: deg, visible_if: { key: mode, equals: external_nav }, unset: "settings.fusion.externalNavOriginLatDeg.unset" }
+      - key: external_nav.origin_lon_deg
+        binding: plugin.config
+        schema: { type: number, minimum: -180, maximum: 180 }
+        ui: { widget: number, label: "settings.fusion.externalNavOriginLonDeg.label", group: fusion, order: 10, unit: deg, visible_if: { key: mode, equals: external_nav }, unset: "settings.fusion.externalNavOriginLonDeg.unset" }
+      - key: external_nav.origin_alt_m
+        binding: plugin.config
+        schema: { type: number, minimum: -500, maximum: 9000 }
+        ui: { widget: number, label: "settings.fusion.externalNavOriginAltM.label", help: "settings.fusion.externalNavOriginAltM.help", group: fusion, order: 11, unit: m, visible_if: { key: mode, equals: external_nav }, unset: "settings.fusion.externalNavOriginAltM.unset" }
+      - key: external_nav.extnav_set
+        binding: plugin.config
+        schema: { type: integer, minimum: 1, maximum: 3, default: 1 }
+        ui:
+          widget: segmented
+          label: "settings.fusion.externalNavExtnavSet.label"
+          help: "settings.fusion.externalNavExtnavSet.help"
+          group: fusion
+          order: 12
+          visible_if: { key: mode, equals: external_nav }
+          options:
+            - { value: 1, label: "1" }
+            - { value: 2, label: "2" }
+            - { value: 3, label: "3" }
+      - key: external_nav.fallback_set
+        binding: plugin.config
+        schema: { type: integer, minimum: 1, maximum: 3, default: 2 }
+        ui:
+          widget: segmented
+          label: "settings.fusion.externalNavFallbackSet.label"
+          help: "settings.fusion.externalNavFallbackSet.help"
+          group: fusion
+          order: 13
+          visible_if: { key: mode, equals: external_nav }
+          options:
+            - { value: 1, label: "1" }
+            - { value: 2, label: "2" }
+            - { value: 3, label: "3" }
+      - key: external_nav.rate_hz
+        binding: plugin.config
+        schema: { type: number, minimum: 1, maximum: 50, default: 30 }
+        ui: { widget: range, label: "settings.fusion.externalNavRateHz.label", group: fusion, order: 14, unit: "Hz", visible_if: { key: mode, equals: external_nav } }
+      - key: external_nav.pose_topic
+        binding: plugin.config
+        schema: { type: string, default: "plugin.navigation.pose" }
+        ui: { widget: string, label: "settings.fusion.externalNavPoseTopic.label", help: "settings.fusion.externalNavPoseTopic.help", group: fusion, order: 15, visible_if: { key: mode, equals: external_nav } }
+      - key: camera.camera_id
+        binding: plugin.config
+        schema: { type: string, default: auto }
+        ui: { widget: camera, label: "settings.flow.cameraCameraId.label", help: "settings.flow.cameraCameraId.help", group: flow, order: 16 }
+      - key: camera.orientation
+        binding: plugin.config
+        schema: { type: string, enum: [auto, downward, forward, side], default: auto }
+        ui:
+          widget: enum
+          label: "settings.flow.cameraOrientation.label"
+          help: "settings.flow.cameraOrientation.help"
+          group: flow
+          order: 17
+          options:
+            - { value: auto, label: "settings.flow.cameraOrientation.auto" }
+            - { value: downward, label: "settings.flow.cameraOrientation.downward" }
+            - { value: forward, label: "settings.flow.cameraOrientation.forward" }
+            - { value: side, label: "settings.flow.cameraOrientation.side" }
+      - key: rangefinder.topology
+        binding: plugin.config
+        schema: { type: string, enum: [fc, companion, none], default: fc }
+        ui:
+          widget: segmented
+          label: "settings.flow.rangefinderTopology.label"
+          help: "settings.flow.rangefinderTopology.help"
+          group: flow
+          order: 18
+          options:
+            - { value: fc, label: "settings.flow.rangefinderTopology.fc" }
+            - { value: companion, label: "settings.flow.rangefinderTopology.companion" }
+            - { value: none, label: "settings.flow.rangefinderTopology.none" }
+      - key: rangefinder.device
+        binding: plugin.config
+        schema: { type: string, default: "/dev/ttyUSB0" }
+        ui: { widget: string, label: "settings.flow.rangefinderDevice.label", group: flow, order: 19, visible_if: { key: "rangefinder.topology", equals: companion } }
+      - key: rangefinder.baud
+        binding: plugin.config
+        schema: { type: integer, minimum: 1200, maximum: 1000000, default: 115200 }
+        ui: { widget: number, label: "settings.flow.rangefinderBaud.label", group: flow, order: 20, unit: baud, visible_if: { key: "rangefinder.topology", equals: companion } }
+      - key: flow_quality_min
+        binding: plugin.config
+        schema: { type: integer, minimum: 0, maximum: 255, default: 50 }
+        ui: { widget: range, label: "settings.flow.flowQualityMin.label", help: "settings.flow.flowQualityMin.help", group: flow, order: 21 }
+      - key: outdoor
+        binding: plugin.config
+        schema: { type: boolean, default: false }
+        ui: { widget: boolean, label: "settings.flow.outdoor.label", help: "settings.flow.outdoor.help", group: flow, order: 22 }
+      - key: obstacle.enabled
+        binding: plugin.config
+        schema: { type: boolean, default: true }
+        ui: { widget: boolean, label: "settings.obstacle.obstacleEnabled.label", group: obstacle, order: 23 }
+      - key: obstacle.sectors
+        binding: plugin.config
+        schema: { type: integer, minimum: 1, maximum: 72, default: 72 }
+        ui: { widget: range, label: "settings.obstacle.obstacleSectors.label", help: "settings.obstacle.obstacleSectors.help", group: obstacle, order: 24, enabled_if: { key: "obstacle.enabled", equals: true } }
+      - key: obstacle.rate_hz
+        binding: plugin.config
+        schema: { type: number, minimum: 1, maximum: 20, default: 10 }
+        ui: { widget: range, label: "settings.obstacle.obstacleRateHz.label", group: obstacle, order: 25, unit: "Hz", enabled_if: { key: "obstacle.enabled", equals: true } }
+      - key: obstacle.scan_topic
+        binding: plugin.config
+        schema: { type: string, default: "plugin.navigation.scan" }
+        ui: { widget: string, label: "settings.obstacle.obstacleScanTopic.label", help: "settings.obstacle.obstacleScanTopic.help", group: obstacle, order: 26, enabled_if: { key: "obstacle.enabled", equals: true } }
+      - key: navigation.voxmap.enabled
+        binding: plugin.config
+        schema: { type: string, enum: [auto, "on", "off"], default: auto }
+        ui:
+          widget: segmented
+          label: "settings.voxmap.voxmapEnabled.label"
+          help: "settings.voxmap.voxmapEnabled.help"
+          group: voxmap
+          order: 27
+          options:
+            - { value: auto, label: "settings.voxmap.voxmapEnabled.auto" }
+            - { value: "on", label: "settings.voxmap.voxmapEnabled.on" }
+            - { value: "off", label: "settings.voxmap.voxmapEnabled.off" }
+      - key: navigation.voxmap.window
+        binding: plugin.config
+        schema: { type: string, enum: [default, fine], default: default }
+        ui:
+          widget: cards
+          label: "settings.voxmap.voxmapWindow.label"
+          group: voxmap
+          order: 28
+          visible_if: { key: "navigation.voxmap.enabled", not: "off" }
+          options:
+            - { value: default, label: "settings.voxmap.voxmapWindow.default", description: "settings.voxmap.voxmapWindow.defaultText" }
+            - { value: fine, label: "settings.voxmap.voxmapWindow.fine", description: "settings.voxmap.voxmapWindow.fineText" }
+      - key: navigation.voxmap.planar
+        binding: plugin.config
+        schema: { type: boolean, default: false }
+        ui: { widget: boolean, label: "settings.voxmap.voxmapPlanar.label", help: "settings.voxmap.voxmapPlanar.help", group: voxmap, order: 29, visible_if: { key: "navigation.voxmap.enabled", not: "off" } }
+      - key: navigation.voxmap.depth_max_range_m
+        binding: plugin.config
+        schema: { type: number, minimum: 0.5, maximum: 20, step: 0.5, default: 10 }
+        ui: { widget: range, label: "settings.voxmap.voxmapDepthMaxRangeM.label", group: voxmap, order: 30, unit: m, visible_if: { key: "navigation.voxmap.enabled", not: "off" } }
+      - key: navigation.voxmap.esdf_every
+        binding: plugin.config
+        schema: { type: integer, minimum: 1, maximum: 10, default: 1 }
+        ui: { widget: range, label: "settings.voxmap.voxmapEsdfEvery.label", help: "settings.voxmap.voxmapEsdfEvery.help", group: voxmap, order: 31, visible_if: { key: "navigation.voxmap.enabled", not: "off" } }
+      - key: navigation.depth.source
+        binding: plugin.config
+        schema: { type: string, enum: ["off", realsense, vision, we], default: "off" }
+        ui:
+          widget: enum
+          label: "settings.depth.depthSource.label"
+          group: depth
+          order: 32
+          options:
+            - { value: "off", label: "settings.depth.depthSource.off" }
+            - { value: realsense, label: "settings.depth.depthSource.realsense" }
+            - { value: vision, label: "settings.depth.depthSource.vision" }
+            - { value: we, label: "settings.depth.depthSource.we" }
+      - key: navigation.depth.realsense.width
+        binding: plugin.config
+        schema: { type: integer, enum: [848, 640], default: 848 }
+        ui:
+          widget: segmented
+          label: "settings.depth.depthRealsenseWidth.label"
+          group: depth
+          order: 33
+          visible_if: { key: "navigation.depth.source", equals: realsense }
+          options:
+            - { value: 848, label: "848 × 480" }
+            - { value: 640, label: "640 × 480" }
+      - key: navigation.depth.realsense.fps
+        binding: plugin.config
+        schema: { type: integer, enum: [15, 30], default: 30 }
+        ui:
+          widget: segmented
+          label: "settings.depth.depthRealsenseFps.label"
+          group: depth
+          order: 34
+          visible_if: { key: "navigation.depth.source", equals: realsense }
+          options:
+            - { value: 15, label: "15" }
+            - { value: 30, label: "30" }
+      - key: navigation.depth.realsense.serial
+        binding: plugin.config
+        schema: { type: string, default: "" }
+        ui: { widget: string, label: "settings.depth.depthRealsenseSerial.label", help: "settings.depth.depthRealsenseSerial.help", group: depth, order: 35, visible_if: { key: "navigation.depth.source", equals: realsense } }
+      - key: navigation.depth.vision_camera
+        binding: plugin.config
+        schema: { type: string, default: "" }
+        ui: { widget: camera, label: "settings.depth.depthVisionCamera.label", help: "settings.depth.depthVisionCamera.help", group: depth, order: 36, visible_if: { key: "navigation.depth.source", equals: vision } }
+      - key: navigation.depth.vision_max_fit_age_ms
+        binding: plugin.config
+        schema: { type: integer, minimum: 0, maximum: 60000, default: 2000 }
+        ui: { widget: number, label: "settings.depth.depthVisionMaxFitAgeMs.label", help: "settings.depth.depthVisionMaxFitAgeMs.help", group: depth, order: 37, unit: ms, visible_if: { key: "navigation.depth.source", equals: vision } }
+      - key: navigation.depth.we_host
+        binding: plugin.config
+        schema: { type: string, default: "127.0.0.1" }
+        ui: { widget: string, label: "settings.depth.depthWeHost.label", group: depth, order: 38, visible_if: { key: "navigation.depth.source", equals: we } }
+      - key: navigation.depth.we_port
+        binding: plugin.config
+        schema: { type: integer, minimum: 1, maximum: 65535, default: 7810 }
+        ui: { widget: number, label: "settings.depth.depthWePort.label", group: depth, order: 39, visible_if: { key: "navigation.depth.source", equals: we } }
+      - key: navigation.depth.extrinsic.pitch_deg
+        binding: plugin.config
+        schema: { type: number, minimum: -180, maximum: 180 }
+        ui: { widget: number, label: "settings.depth.depthExtrinsicPitchDeg.label", help: "settings.depth.depthExtrinsicPitchDeg.help", group: depth, order: 40, unit: deg, visible_if: { key: "navigation.depth.source", not: "off" }, unset: "settings.depth.depthExtrinsicPitchDeg.unset" }
+      - key: navigation.depth.extrinsic.yaw_deg
+        binding: plugin.config
+        schema: { type: number, minimum: -180, maximum: 180 }
+        ui: { widget: number, label: "settings.depth.depthExtrinsicYawDeg.label", group: depth, order: 41, unit: deg, visible_if: { key: "navigation.depth.source", not: "off" }, unset: "settings.depth.depthExtrinsicYawDeg.unset" }
+      - key: navigation.depth.extrinsic.roll_deg
+        binding: plugin.config
+        schema: { type: number, minimum: -180, maximum: 180 }
+        ui: { widget: number, label: "settings.depth.depthExtrinsicRollDeg.label", group: depth, order: 42, unit: deg, visible_if: { key: "navigation.depth.source", not: "off" }, unset: "settings.depth.depthExtrinsicRollDeg.unset" }
+      - key: navigation.depth.extrinsic.x_m
+        binding: plugin.config
+        schema: { type: number, minimum: -10, maximum: 10, step: 0.01, default: 0 }
+        ui: { widget: number, label: "settings.depth.depthExtrinsicXM.label", help: "settings.depth.depthExtrinsicXM.help", group: depth, order: 43, unit: m, visible_if: { key: "navigation.depth.source", not: "off" } }
+      - key: navigation.depth.extrinsic.y_m
+        binding: plugin.config
+        schema: { type: number, minimum: -10, maximum: 10, step: 0.01, default: 0 }
+        ui: { widget: number, label: "settings.depth.depthExtrinsicYM.label", group: depth, order: 44, unit: m, visible_if: { key: "navigation.depth.source", not: "off" } }
+      - key: navigation.depth.extrinsic.z_m
+        binding: plugin.config
+        schema: { type: number, minimum: -10, maximum: 10, step: 0.01, default: 0 }
+        ui: { widget: number, label: "settings.depth.depthExtrinsicZM.label", group: depth, order: 45, unit: m, visible_if: { key: "navigation.depth.source", not: "off" } }
+      - key: navigation.lidar.lidar_id
+        binding: plugin.config
+        schema: { type: string, default: lidar0 }
+        ui: { widget: string, label: "settings.lidar.lidarLidarId.label", group: lidar, order: 46 }
+      - key: navigation.lidar.imu
+        binding: plugin.config
+        schema: { type: string, default: imu0 }
+        ui: { widget: string, label: "settings.lidar.lidarImu.label", help: "settings.lidar.lidarImu.help", group: lidar, order: 47 }
+      - key: navigation.lidar.rplidar.device
+        binding: plugin.config
+        schema: { type: string, default: auto }
+        ui: { widget: string, label: "settings.lidar.lidarRplidarDevice.label", help: "settings.lidar.lidarRplidarDevice.help", group: lidar, order: 48 }
+      - key: navigation.lidar.rplidar.baud
+        binding: plugin.config
+        schema: { type: integer, minimum: 1, maximum: 2000000, default: 460800 }
+        ui: { widget: number, label: "settings.lidar.lidarRplidarBaud.label", group: lidar, order: 49, unit: baud }
+      - key: navigation.lidar.livox.host_ip
+        binding: plugin.config
+        schema: { type: string }
+        ui: { widget: string, label: "settings.lidar.lidarLivoxHostIp.label", help: "settings.lidar.lidarLivoxHostIp.help", group: lidar, order: 50, unset: "settings.lidar.lidarLivoxHostIp.unset" }
+      - key: navigation.lidar.livox.lidar_ips
+        binding: plugin.config
+        schema: { type: string, default: "" }
+        ui: { widget: string, label: "settings.lidar.lidarLivoxLidarIps.label", help: "settings.lidar.lidarLivoxLidarIps.help", group: lidar, order: 51 }
+      - key: navigation.vio.left
+        binding: plugin.config
+        schema: { type: string, default: cam_fl }
+        ui: { widget: string, label: "settings.vio.vioLeft.label", group: vio, order: 52 }
+      - key: navigation.vio.right
+        binding: plugin.config
+        schema: { type: string, default: cam_fr }
+        ui: { widget: string, label: "settings.vio.vioRight.label", group: vio, order: 53 }
+      - key: navigation.vio.imu
+        binding: plugin.config
+        schema: { type: string, default: imu0 }
+        ui: { widget: string, label: "settings.vio.vioImu.label", group: vio, order: 54 }
+      - key: navigation.vio.scale
+        binding: plugin.config
+        schema: { type: number, enum: [1, 0.5], default: 1 }
+        ui:
+          widget: segmented
+          label: "settings.vio.vioScale.label"
+          help: "settings.vio.vioScale.help"
+          group: vio
+          order: 55
+          options:
+            - { value: 1, label: "settings.vio.vioScale.1" }
+            - { value: 0.5, label: "settings.vio.vioScale.0.5" }
   locales:
     - en

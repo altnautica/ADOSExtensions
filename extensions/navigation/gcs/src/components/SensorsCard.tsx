@@ -225,10 +225,10 @@ function Pill({ tone, testId }: { tone: Tone; testId?: string }): JSX.Element {
 }
 
 const TONE_COLOR: Record<Tone["kind"], string> = {
-  ok: "var(--vn-ok, #34d399)",
-  warn: "var(--vn-warn, #f59e0b)",
-  error: "var(--vn-error, #ef4444)",
-  muted: "var(--vn-muted, #6b7280)",
+  ok: "var(--status-success, #22C55E)",
+  warn: "var(--status-warning, #F59E0B)",
+  error: "var(--status-error, #F25050)",
+  muted: "var(--text-tertiary, #909090)",
 };
 
 function syncOffsetTone(offset: number | null | undefined, t: TFn): Tone {
@@ -242,11 +242,11 @@ function syncOffsetTone(offset: number | null | undefined, t: TFn): Tone {
 }
 
 const card: CSSProperties = {
-  background: "var(--vn-surface, rgba(255,255,255,0.02))",
-  border: "1px solid var(--vn-border, rgba(255,255,255,0.08))",
+  background: "var(--bg-secondary, #101010)",
+  border: "1px solid var(--border-default, #222222)",
   borderRadius: "0.5rem",
   padding: "0.875rem 1rem",
-  color: "var(--vn-text, #ededed)",
+  color: "var(--text-primary, #EDEDED)",
   display: "flex",
   flexDirection: "column",
   gap: "0.625rem",
@@ -255,7 +255,7 @@ const heading: CSSProperties = {
   fontSize: "0.8125rem",
   fontWeight: 600,
   margin: 0,
-  color: "var(--vn-text-2, #b4b4b4)",
+  color: "var(--text-secondary, #B4B4B4)",
 };
 const rows: CSSProperties = {
   display: "flex",
@@ -267,7 +267,7 @@ const rowContainer: CSSProperties = {
   alignItems: "center",
   justifyContent: "space-between",
   padding: "0.5rem 0",
-  borderBottom: "1px solid var(--vn-border, rgba(255,255,255,0.04))",
+  borderBottom: "1px solid var(--border-default, #222222)",
 };
 const rowLabelStack: CSSProperties = {
   display: "flex",
@@ -279,7 +279,7 @@ const rowLabelTop: CSSProperties = {
 };
 const rowLabelBottom: CSSProperties = {
   fontSize: "0.7rem",
-  color: "var(--vn-text-muted, #94a3b8)",
+  color: "var(--text-secondary, #B4B4B4)",
 };
 const rowRight: CSSProperties = {
   display: "flex",
@@ -294,7 +294,7 @@ const metric: CSSProperties = {
 };
 const metricLabel: CSSProperties = {
   fontSize: "0.65rem",
-  color: "var(--vn-text-muted, #94a3b8)",
+  color: "var(--text-secondary, #B4B4B4)",
 };
 const metricValue: CSSProperties = {
   fontSize: "0.8125rem",
@@ -311,7 +311,7 @@ const diagnosticList: CSSProperties = {
   margin: 0,
   paddingLeft: "1.25rem",
   fontSize: "0.75rem",
-  color: "var(--vn-warn, #f59e0b)",
+  color: "var(--status-warning, #F59E0B)",
 };
 const pill = (color: string): CSSProperties => ({
   display: "inline-flex",

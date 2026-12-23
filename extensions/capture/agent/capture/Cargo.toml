@@ -5,7 +5,7 @@
 # forward.
 [package]
 name = "capture-service"
-version = "1.0.1"
+version = "1.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -24,6 +24,7 @@ path = "src/main.rs"
 
 [dependencies]
 ados-mapping-protocol = { workspace = true }
+ados-flat-config = { workspace = true }
 ados-mapping-pose = { workspace = true }
 ados-capture-contract = { workspace = true }
 ados-sdk = { workspace = true }

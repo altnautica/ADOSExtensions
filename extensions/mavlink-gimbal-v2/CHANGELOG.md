@@ -2,6 +2,20 @@
 
 All notable changes to the MAVLink Gimbal v2 Controller extension.
 
+## 1.6.0
+
+- Every setting has a control. The travel limits are three dials with stops
+  to drag, the still zone is drawn in the camera picture, and the aiming
+  camera shows its field of view. Before, only the camera could be picked.
+- A changed setting applies within a second, also in flight. It used to wait
+  for a restart.
+- The travel limits are stored one per key (`pitch_min_deg` to
+  `roll_max_deg`) instead of together under `limits`. Limits a drone already
+  holds are carried over the first time this version starts.
+- The vehicle's system id can be set, for a vehicle that is not number 1.
+- Removed from the config schema: `behavior`, `prearm` and the limits map.
+  Nothing ever read the first two, so changing them did nothing.
+
 ## 1.5.5
 
 - The agent half reads and writes its live per-node config through

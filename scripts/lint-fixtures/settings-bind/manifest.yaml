@@ -1,0 +1,37 @@
+id: com.example.fx-ok
+name: Fixture
+version: "1.0.0"
+compatibility:
+  ados_version: ">=0.124.0"
+
+agent:
+  entrypoint: plugin.py
+  permissions:
+    - id: mavlink.write
+    - id: vision.frame.read
+    - id: hardware.uart
+
+gcs:
+  entrypoint: "gcs/fx.mjs"
+  permissions:
+    - id: telemetry.subscribe.status
+  contributes:
+    skills:
+      - id: boost
+        activation: { via: config, config_key: boost }
+    settings:
+      - id: motion
+        title: "settings.motion.title"
+        profile: [drone]
+        visual:
+          kind: gauge
+          bind: { value: pace }
+        presets:
+          - { id: slow, label: "Slow", values: { speed: 1 } }
+    parameters:
+      - key: speed
+        schema: { type: number, minimum: 0, maximum: 10, default: 5 }
+        ui: { widget: range, label: "settings.speed", group: motion }
+      - key: limit
+        schema: { type: number, minimum: 0, maximum: 10 }
+        ui: { widget: number, label: "settings.limit", group: motion, unset: "No limit", visible_if: { key: speed, min: 1 }, order_with: { above: speed } }

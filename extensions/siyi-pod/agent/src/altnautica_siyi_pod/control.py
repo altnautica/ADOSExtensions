@@ -23,6 +23,7 @@ from typing import Any
 from altnautica_siyi_pod import commands as C
 from altnautica_siyi_pod.geolocation import geolocate
 from altnautica_siyi_pod.pod import PodUnsupported
+from altnautica_siyi_pod.transport import DEFAULT_HOST, DEFAULT_PORT
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +46,16 @@ _GATE_KEYS = ("laser_enabled",)
 
 # Every key the 1 Hz config cache holds.
 _CACHED_KEYS = _STATE_KEYS + _GATE_KEYS
+
+# How the pod is reached, with what applies while nothing is stored. A change
+# reopens the link.
+LINK_DEFAULTS: dict[str, Any] = {
+    "transport": "udp",
+    "host": DEFAULT_HOST,
+    "port": DEFAULT_PORT,
+    "serial_port": "/dev/ttyUSB0",
+    "system_id": 1,
+}
 
 # One-shot keys: an action fires once each time its integer nonce increases.
 _NONCE_KEYS = (
@@ -104,6 +115,30 @@ class ControlMixin:
             except Exception as exc:  # noqa: BLE001
                 log.warning("siyi control tick failed: %s", exc)
 
+    async def _read_link(self) -> dict[str, Any]:
+        """The connection settings, each in the type of its default."""
+        self._link_read_at = _monotonic()
+        return {
+            key: type(default)(await self._cfg(key, default))
+            for key, default in LINK_DEFAULTS.items()
+        }
+
+    async def _follow_link_settings(self) -> None:
+        """Reopen the link when the operator changed how the pod is reached,
+        so a corrected address takes effect without a plugin restart."""
+        if _monotonic() - self._link_read_at < _CONFIG_REFRESH_S:
+            return
+        link = await self._read_link()
+        if link == self._link:
+            return
+        log.info("siyi connection settings changed; reopening the link")
+        if self._session is not None:
+            await self._session.stop()
+        self._applied.clear()
+        self._state_cfg = None
+        await self._open_link(link)
+        await self._announce_pod()
+
     async def apply_config_once(self) -> None:
         """Read the config keys and apply any change / fire any new nonce.
 
@@ -115,6 +150,7 @@ class ControlMixin:
 
         Deterministic and idempotent so tests can drive it directly.
         """
+        await self._follow_link_settings()
         pod = self._pod
         if pod is None:
             return
@@ -179,8 +215,10 @@ class ControlMixin:
                 await pod.set_zoom(float(value))
             elif key == "gimbal_mode":
                 await pod.set_mode(str(value))
+                self._state.gimbal_mode = str(value)
             elif key == "palette":
                 await pod.set_palette(int(value))
+                self._state.palette = int(value)
             elif key == "thermal_gain":
                 await pod.set_gain(bool(value))
             elif key == "recording":
@@ -292,7 +330,9 @@ class ControlMixin:
         current = self._applied.get("palette")
         if current is None:
             current = self._state.palette if self._state.palette is not None else 0
-        nxt = (int(current) + 1) % C.THERMAL_PALETTE_COUNT
+        # Codes ascend, with the reserved one left out.
+        codes = C.THERMAL_PALETTE_CODES
+        nxt = next((code for code in codes if code > int(current)), codes[0])
         await pod.set_palette(nxt)
         self._applied["palette"] = nxt
         self._state.palette = nxt

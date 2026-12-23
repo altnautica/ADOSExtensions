@@ -7,40 +7,24 @@
   },
   "nodeSettings": {
     "perception": {
-      "title": "Perception setup",
-      "blurb": "What this node detects and where perception runs — on its own accelerator, or offloaded to a serving workstation.",
-      "offloadTitle": "Offload",
-      "enabledAuto": "Auto",
-      "enabledOn": "On",
-      "enabledOff": "Off",
-      "enabledAutoDefault": "Auto (default)",
+      "title": "Perception offload",
+      "unsupportedProfile": "Perception offload applies to drones, workstations and compute nodes.",
       "offload": {
-        "blurb": "When this drone has no local accelerator, it streams frames to a serving workstation that runs the detector and returns the results.",
-        "activeLabel": "Active target",
-        "activeHint": "The workstation the agent is offloading to right now.",
-        "activeNone": "not offloading",
-        "enabledLabel": "Offload",
-        "enabledHint": "Auto offloads only when this node has no local accelerator. On always offloads; Off keeps perception on-node.",
-        "pinLabel": "Pin workstation",
-        "pinHint": "Pin a specific serving workstation, or leave on Auto to use any on the LAN.",
-        "pinAuto": "Auto (any on LAN)",
-        "pinNoWorkstation": "No paired workstation. Pair a workstation node to pin it here.",
-        "pinNoAddress": "No paired workstation has a LAN address. Connect to one over the LAN to pin it here."
+        "blurb": "A drone without an accelerator of its own sends its pictures to a workstation, which runs the detector and returns the results.",
+        "activeLabel": "Detecting on",
+        "activeNone": "This drone",
+        "workstations": "Workstations paired here. Enter an address below to always use that one.",
+        "noWorkstation": "No workstation is paired here yet.",
+        "noAddress": "No address on this network"
       },
       "serving": {
-        "blurb": "This workstation runs the detector for drones that offload perception to it.",
-        "enabledLabel": "Serve offloaded perception",
-        "enabledHint": "Auto serves when a drone requests it. On advertises this node as available; Off declines offload requests.",
-        "modelLabel": "Detector model",
-        "modelHint": "The model this workstation runs for offloaded detection. Leave on default to let the node choose.",
-        "modelDefault": "Default",
-        "gpuTitle": "GPU",
-        "gpuName": "Adapter",
+        "blurb": "Drones on this network can use this computer to run their detector.",
+        "gpuName": "GPU",
         "gpuCores": "Cores",
-        "gpuMemory": "Unified memory",
-        "gpuUtil": "Utilization"
-      },
-      "unsupportedProfile": "Perception offload applies to drone, workstation and compute nodes."
+        "gpuMemory": "Memory",
+        "gpuUtil": "In use",
+        "gpuUnknown": "This computer has not reported a GPU."
+      }
     }
   },
   "nodeConsole": {
@@ -262,5 +246,26 @@
       "decimate": "Decimate to {target}",
       "export": "Export {format}"
     }
-  }
+  },
+  "settings.offload.title": "Offload",
+  "settings.offload.description": "Lets a computer on the network do the detection this drone is too small for.",
+  "settings.offload.offloadEnabled.label": "Detect on another computer",
+  "settings.offload.offloadEnabled.help": "Automatic does it when this drone has no accelerator and a compute node is found.",
+  "settings.offload.offloadEnabled.auto": "Automatic",
+  "settings.offload.offloadEnabled.on": "Always",
+  "settings.offload.offloadEnabled.off": "Never",
+  "settings.offload.offloadComputeNodeAddr.label": "Compute node",
+  "settings.offload.offloadComputeNodeAddr.help": "An address and port, such as 192.168.1.20:8092.",
+  "settings.offload.offloadComputeNodeAddr.unset": "Find one on the network",
+  "settings.offload.offloadCamera.label": "Camera to send",
+  "settings.offload.offloadCamera.unset": "The main camera",
+  "settings.serving.title": "Detect for drones",
+  "settings.serving.description": "Runs the detector for drones on this network and sends the results back.",
+  "settings.serving.servingEnabled.label": "Accept drones",
+  "settings.serving.servingEnabled.auto": "When able",
+  "settings.serving.servingEnabled.on": "Always",
+  "settings.serving.servingEnabled.off": "Never",
+  "settings.serving.servingDetectorModel.label": "Detector",
+  "settings.serving.servingDetectorModel.help": "The id of an installed model.",
+  "settings.serving.servingDetectorModel.unset": "This computer's default"
 }

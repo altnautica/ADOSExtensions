@@ -27,12 +27,9 @@ const SCHEMA_KEYS: Record<keyof AxisLimits, string> = {
 /** The limits a config snapshot asks for, defaults filled in. */
 export function mergeLimits(next: unknown): AxisLimits {
   const merged: AxisLimits = { ...DEFAULT_LIMITS };
-  if (next === null || typeof next !== "object" || !("limits" in next)) return merged;
-  const raw = next.limits;
-  if (raw === null || typeof raw !== "object") return merged;
+  if (next === null || typeof next !== "object") return merged;
   for (const key of AXIS_KEYS) {
-    const schemaKey = SCHEMA_KEYS[key];
-    const v: unknown = schemaKey in raw ? Reflect.get(raw, schemaKey) : undefined;
+    const v: unknown = Reflect.get(next, SCHEMA_KEYS[key]);
     if (typeof v === "number" && Number.isFinite(v)) merged[key] = v;
   }
   return merged;

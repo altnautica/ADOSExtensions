@@ -53,14 +53,15 @@ const DEFAULT_RECONSTRUCT_STEPS: u64 = 30_000;
 /// The pose sources `capture.pose_source` selects between.
 const POSE_SOURCES: [&str; 3] = ["auto", "fc_ekf", "navigation"];
 
-/// Every key `PUT /capture/config` writes (the leaves of an object-valued key
-/// such as `capture.selection` are written whole under it).
-pub const CAPTURE_KEYS: [&str; 22] = [
+/// Every key `PUT /capture/config` writes.
+pub const CAPTURE_KEYS: [&str; 28] = [
     "capture.enabled",
     "capture.capture_profile",
     "capture.reconstruct_steps",
     "capture.cameras",
-    "capture.pose_prior",
+    "capture.pose_prior.position_sigma_m",
+    "capture.pose_prior.gnss_uere_m",
+    "capture.pose_prior.orientation_sigma_rad",
     "capture.selection.min_translation_m",
     "capture.selection.min_rotation_rad",
     "capture.selection.max_interval_ms",
@@ -69,8 +70,12 @@ pub const CAPTURE_KEYS: [&str; 22] = [
     "capture.record_on_start",
     "capture.image_encoding",
     "capture.mains_hz",
-    "capture.exposure",
-    "capture.segment",
+    "capture.exposure.locked",
+    "capture.exposure.exposure_us",
+    "capture.exposure.gain",
+    "capture.exposure.mode",
+    "capture.segment.max_mb",
+    "capture.segment.max_duration_s",
     "capture.auto_upload",
     "capture.rig_id",
     "capture.pose_source",
@@ -172,7 +177,7 @@ async fn get_readiness(State(api): State<DroneApi>) -> Response {
         .as_array()
         .map(|cams| {
             cams.iter()
-                .filter(|c| c.get("enabled").and_then(Value::as_bool).unwrap_or(false))
+                .filter(|c| c.get("enabled").and_then(Value::as_bool).unwrap_or(true))
                 .count()
         })
         .unwrap_or(0);

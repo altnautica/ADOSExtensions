@@ -38,6 +38,51 @@ pub fn typed<T: DeserializeOwned>(
     }
 }
 
+/// The settings under `root` as one `T`: the flat key `root.a.b` is its field
+/// `a.b`, and an absent or null one takes `T`'s own default.
+pub fn typed_group<T: DeserializeOwned>(
+    values: &BTreeMap<String, Value>,
+    root: &'static str,
+) -> Result<T, ConfigError> {
+    let mut group = serde_json::Map::new();
+    for (key, value) in values.iter().filter(|(_, v)| !v.is_null()) {
+        let Some(path) = key.strip_prefix(root).and_then(|k| k.strip_prefix('.')) else {
+            continue;
+        };
+        let (blocks, field) = path.rsplit_once('.').unwrap_or(("", path));
+        let mut at = &mut group;
+        for block in blocks.split('.').filter(|b| !b.is_empty()) {
+            let slot = at
+                .entry(block)
+                .or_insert_with(|| Value::Object(serde_json::Map::new()));
+            let Value::Object(inner) = slot else {
+                return Err(ConfigError {
+                    key: root,
+                    reason: format!("`{block}` holds a value and settings of its own"),
+                });
+            };
+            at = inner;
+        }
+        at.insert(field.to_string(), value.clone());
+    }
+    serde_json::from_value(Value::Object(group)).map_err(|e| ConfigError {
+        key: root,
+        reason: e.to_string(),
+    })
+}
+
+/// The flat keys a nested test value stands for.
+#[cfg(any(test, feature = "testing"))]
+pub fn flat(root: &str, value: &Value) -> BTreeMap<String, Value> {
+    match value {
+        Value::Object(fields) => fields
+            .iter()
+            .flat_map(|(field, value)| flat(&format!("{root}.{field}"), value))
+            .collect(),
+        _ => BTreeMap::from([(root.to_string(), value.clone())]),
+    }
+}
+
 /// `key` as an integer (an integral float is accepted: a JSON editor may
 /// write `100.0`), `default` when absent.
 pub fn integer(

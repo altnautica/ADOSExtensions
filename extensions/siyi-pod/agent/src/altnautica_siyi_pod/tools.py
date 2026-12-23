@@ -53,12 +53,12 @@ class ToolsMixin:
         return {"ok": True, "zoom": zoom}
 
     async def _tool_set_palette(self, args: dict) -> dict:
-        reason = f"palette must be an integer 0-{C.THERMAL_PALETTE_COUNT - 1}"
+        reason = f"palette must be one of {', '.join(map(str, C.THERMAL_PALETTE_CODES))}"
         try:
             palette = int(args.get("palette", 0))
         except (TypeError, ValueError):
             return {"ok": False, "reason": reason}
-        if not 0 <= palette < C.THERMAL_PALETTE_COUNT:
+        if palette not in C.THERMAL_PALETTE_CODES:
             return {"ok": False, "reason": reason}
         await self._set_cfg("palette", palette)
         return {"ok": True, "palette": palette}

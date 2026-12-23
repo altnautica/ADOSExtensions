@@ -54,10 +54,15 @@ drone to control it.
 
 ## Configuration
 
-See `config-schema.json` for the connection settings (transport, host, port,
-serial port, system id, camera id). Per-drone controls (zoom, sensor mode, gimbal
-mode, palette, gain, laser arm, track) are exposed as parameters in the GCS and
-written through the plugin's per-drone config.
+The manifest declares every setting: optics (zoom), gimbal mode, thermal
+(palette and gain), the laser rangefinder, and the connection (transport,
+address, port, serial device, system id). The GCS draws them under the pod's
+tab and writes them to the plugin's per-drone config, which the agent half
+reads once a second. A changed connection setting reopens the link.
+
+The palettes are the codes of the vendor's SDK protocol list: 0 White hot,
+2 Sepia, 3 Ironbow, 4 Rainbow, 5 Night, 6 Aurora, 7 Red hot, 8 Jungle,
+9 Medical, 10 Black hot and 11 Glory hot. Code 1 is reserved.
 
 ## License
 

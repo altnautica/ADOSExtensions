@@ -96,11 +96,11 @@ const overlay: CSSProperties = {
 const card: CSSProperties = {
   maxWidth: "420px",
   width: "100%",
-  background: "var(--vn-surface, #0a0a0a)",
-  border: "1px solid var(--vn-border, rgba(255,255,255,0.12))",
+  background: "var(--bg-secondary, #101010)",
+  border: "1px solid var(--border-default, #222222)",
   borderRadius: "0.5rem",
   padding: "1rem 1.125rem",
-  color: "var(--vn-text, #ededed)",
+  color: "var(--text-primary, #EDEDED)",
   boxShadow: "0 10px 32px rgba(0, 0, 0, 0.4)",
   display: "flex",
   flexDirection: "column",
@@ -113,7 +113,7 @@ const header: CSSProperties = {
 };
 const counter: CSSProperties = {
   fontSize: "0.7rem",
-  color: "var(--vn-text-muted, #94a3b8)",
+  color: "var(--text-secondary, #B4B4B4)",
   fontWeight: 600,
 };
 const title: CSSProperties = {
@@ -124,7 +124,7 @@ const title: CSSProperties = {
 const body: CSSProperties = {
   fontSize: "0.8125rem",
   margin: 0,
-  color: "var(--vn-text-2, #b4b4b4)",
+  color: "var(--text-secondary, #B4B4B4)",
   lineHeight: 1.45,
 };
 const actions: CSSProperties = {
@@ -136,7 +136,7 @@ const primaryBtn: CSSProperties = {
   padding: "0.5rem 1rem",
   minHeight: "48px",
   minWidth: "48px",
-  background: "var(--vn-accent, #3a82ff)",
+  background: "var(--accent-primary, #3A82FF)",
   color: "white",
   border: "none",
   borderRadius: "0.375rem",
@@ -149,8 +149,8 @@ const skipBtn: CSSProperties = {
   minHeight: "48px",
   minWidth: "48px",
   background: "transparent",
-  color: "var(--vn-text-muted, #94a3b8)",
-  border: "1px solid var(--vn-border, rgba(255,255,255,0.08))",
+  color: "var(--text-secondary, #B4B4B4)",
+  border: "1px solid var(--border-default, #222222)",
   borderRadius: "0.25rem",
   cursor: "pointer",
   fontSize: "0.8125rem",

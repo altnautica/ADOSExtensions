@@ -151,6 +151,10 @@ class MavlinkGimbalDriver(GimbalDriver):
         if sess in self._sessions:
             self._sessions.remove(sess)
 
+    def set_limits(self, session: GimbalSession, limits: dict[str, float]) -> None:
+        """Bound every later command to new axis limits."""
+        self._typed(session).config["limits"] = limits
+
     def capabilities(self, session: GimbalSession) -> GimbalCapabilities:
         sess = self._typed(session)
         limits = sess.config.get("limits", {})

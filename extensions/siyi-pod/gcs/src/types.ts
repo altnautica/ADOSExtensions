@@ -48,6 +48,6 @@ export interface PodState {
 
 export const GIMBAL_MODES = ["lock", "follow", "fpv"] as const;
 
-/** Thermal palette codes the pod accepts (code 1 is reserved by the pod). */
-export const PALETTE_CODES = [0, 2, 3, 4, 5, 6, 7] as const;
+/** Thermal palette codes of the vendor's SDK list (code 1 is reserved). */
+export const PALETTE_CODES = [0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] as const;
 export type GimbalMode = (typeof GIMBAL_MODES)[number];

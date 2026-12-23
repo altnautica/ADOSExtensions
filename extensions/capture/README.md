@@ -87,7 +87,10 @@ keys; a key another extension owns is refused naming it),
 
 ## Configuration
 
-Per-device plugin configuration (`config-schema.json`):
+Per-device plugin configuration, one flat key each. The settings stand on
+the Capture setup, Calibration and Relay pages, drawn by the GCS from the
+manifest; the camera list is the setup page's own card. `config-schema.json`
+lists the same keys.
 
 | Key | Purpose |
 |---|---|
@@ -100,8 +103,8 @@ Per-device plugin configuration (`config-schema.json`):
 | `capture.pose_prior.*` | Pose uncertainty priors: `position_sigma_m`, `gnss_uere_m` (2.5), `orientation_sigma_rad` (0.02) |
 | `capture.record_on_start` | Open a session as soon as the service starts |
 | `capture.image_encoding` | Recorded image encoding |
-| `capture.mains_hz`, `capture.exposure` | Flicker-safe exposure |
-| `capture.segment` | Segment roll size and duration |
+| `capture.mains_hz`, `capture.exposure.*` | The flicker-safe exposure a session starts with: `locked`, `mode`, `exposure_us`, `gain` |
+| `capture.segment.*` | Segment roll size (`max_mb`, 4096) and duration (`max_duration_s`, 600) |
 | `capture.memory_budget_mb` | RAM the keyframe queue may hold; unset, 80 % of the extension's memory cap on this device |
 | `capture.auto_upload` | Upload finished sessions to the paired node when idle or charging and not recording (default `false`; Navigation's `post_flight` or `hybrid` map placement uploads regardless) |
 | `capture.rig_id` | Rig whose calibrations `GET /capture/calib` lists |

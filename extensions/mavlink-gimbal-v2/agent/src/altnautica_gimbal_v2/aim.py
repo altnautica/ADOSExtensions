@@ -83,6 +83,13 @@ class GimbalAimController:
         self.cmd_pitch: float = 0.0
         self.cmd_yaw: float = 0.0
 
+    def configure(self, config: AimConfig) -> None:
+        """Take new settings. The commanded angle stays where it is, inside
+        the new limits."""
+        self._cfg = config
+        self.cmd_pitch = _clamp(self.cmd_pitch, config.pitch_min_deg, config.pitch_max_deg)
+        self.cmd_yaw = _clamp(self.cmd_yaw, config.yaw_min_deg, config.yaw_max_deg)
+
     def _normalized_error(self, bbox: Any) -> tuple[float, float] | None:
         """The target's normalized offset from frame centre, in [-1, 1].
 

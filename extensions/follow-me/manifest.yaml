@@ -1,7 +1,7 @@
 schema_version: 3
 id: com.altnautica.follow-me
 name: "ADOS Follow-Me"
-version: "0.7.2"
+version: "0.8.0"
 description: "Lock onto an operator-designated subject and follow it at a distance and an angle (behind, side or lead) or orbit it, flown by the agent's pilot with obstacle avoidance. A flight Skill in the cockpit skill picker, a click-a-target Follow action, and a per-drone settings tab."
 description_long: |
   Click a subject in the live video and the drone follows it at a set
@@ -221,12 +221,91 @@ gcs:
         title: "Follow-Me"
         icon: "crosshair"
         order: 70
-    # Native, declarative follow settings. The GCS renders these controls;
-    # the agent reads the same per-drone keys live each loop. `active` and
+    # The settings panel. The GCS draws it from these sections; the agent
+    # reads the same per-drone keys live each loop. `active` and
     # `operator_resume_seq` are not here: one is the skill toggle, the other a
     # counter the hold prompt's Resume action writes (declared in
-    # config-schema.json). Neither is an operator setting, and a parameter
-    # entry would render each as a settings control.
+    # config-schema.json).
+    settings:
+      - id: position
+        title: "settings.position.title"
+        description: "settings.position.description"
+        icon: orbit
+        order: 10
+        visual:
+          kind: orbit
+          bind:
+            mode: follow_mode
+            distance: follow_distance_m
+            angle: follow_angle_deg
+            radius: orbit_radius_m
+            rate: orbit_rate_dps
+            direction: orbit_direction
+        # The radius goes with the distance, so a preset holds in both modes.
+        presets:
+          - id: close
+            label: "preset.close"
+            values: { follow_distance_m: 4, orbit_radius_m: 4, follow_height_m: 3.4 }
+          - id: standard
+            label: "preset.standard"
+            values: { follow_distance_m: 6, orbit_radius_m: 8, follow_height_m: 4 }
+          - id: wide
+            label: "preset.wide"
+            values: { follow_distance_m: 12, orbit_radius_m: 14, follow_height_m: 8 }
+      - id: camera
+        title: "settings.camera.title"
+        description: "settings.camera.description"
+        icon: ruler
+        order: 20
+        visual:
+          kind: side-view
+          bind:
+            height: follow_height_m
+            distance: follow_distance_m
+            tilt: mount_pitch_deg
+            fov: camera_hfov_deg
+      - id: lost
+        title: "settings.lost.title"
+        description: "settings.lost.description"
+        icon: scan-search
+        order: 30
+        # What the follow does in turn. The 3 s are fixed in the agent.
+        visual:
+          kind: steps
+          steps:
+            - label: "step.unsureFollow"
+              visible_if:
+                all:
+                  - { key: reacquire_mode, equals: "smart" }
+                  - { key: uncertain_mode, equals: "follow" }
+            - label: "step.unsureHold"
+              visible_if:
+                any:
+                  - { key: reacquire_mode, equals: "strict" }
+                  - { key: uncertain_mode, equals: "hold" }
+            - label: "step.predict"
+              visible_if: { key: reacquire_mode, equals: "smart" }
+            - label: "step.vantage"
+              distance: search_radius_m
+              visible_if:
+                all:
+                  - { key: reacquire_mode, equals: "smart" }
+                  - { key: predictive_search, equals: true }
+            - label: "step.search"
+              duration: search_budget_s
+              visible_if:
+                all:
+                  - { key: reacquire_mode, equals: "smart" }
+                  - { key: predictive_search, equals: true }
+            - label: "step.wait"
+      - id: speed
+        title: "settings.speed.title"
+        icon: gauge
+        order: 40
+      - id: sees
+        title: "settings.sees.title"
+        icon: eye
+        order: 50
     parameters:
       - key: follow_mode
         binding: plugin.config
@@ -235,10 +314,13 @@ gcs:
           enum: ["follow", "orbit"]
           default: "follow"
         ui:
-          widget: enum
+          widget: segmented
           label: "settings.followMode"
-          group: "settings.title"
+          group: position
           order: 5
+          options:
+            - { value: "follow", label: "follow_mode.follow" }
+            - { value: "orbit", label: "follow_mode.orbit" }
       - key: follow_distance_m
         binding: plugin.config
         schema:
@@ -250,8 +332,23 @@ gcs:
         ui:
           widget: range
           label: "settings.followDistance"
-          group: "settings.title"
+          group: position
           order: 10
+          unit: m
+          visible_if: { key: follow_mode, equals: "follow" }
+      # Let the pilot pick the bearing that sees the subject best (a pilot
+      # that takes follow intents; an older one keeps the follow angle).
+      - key: follow_angle_auto
+        binding: plugin.config
+        schema:
+          type: boolean
+          default: false
+        ui:
+          widget: boolean
+          label: "settings.followAngleAuto"
+          help: "settings.followAngleAutoHelp"
+          group: position
+          order: 12
           visible_if: { key: follow_mode, equals: "follow" }
       # The follow angle from the subject's travel heading: 180 behind, 90 on
       # its right, 270 on its left, 0 leading.
@@ -264,24 +361,15 @@ gcs:
           step: 5
           default: 180
         ui:
-          widget: range
+          widget: angle
           label: "settings.followAngle"
-          group: "settings.title"
-          order: 12
-          visible_if: { key: follow_mode, equals: "follow" }
-      # Let the pilot pick the bearing that sees the subject best (a pilot
-      # that takes follow intents; an older one keeps the follow angle).
-      - key: follow_angle_auto
-        binding: plugin.config
-        schema:
-          type: boolean
-          default: false
-        ui:
-          widget: boolean
-          label: "settings.followAngleAuto"
-          group: "settings.title"
+          help: "settings.followAngleHelp"
+          group: position
           order: 13
+          unit: deg
           visible_if: { key: follow_mode, equals: "follow" }
+          enabled_if: { key: follow_angle_auto, not: true }
+          disabled_reason: "settings.followAngleDisabled"
       - key: orbit_radius_m
         binding: plugin.config
         schema:
@@ -293,8 +381,9 @@ gcs:
         ui:
           widget: range
           label: "settings.orbitRadius"
-          group: "settings.title"
+          group: position
           order: 14
+          unit: m
           visible_if: { key: follow_mode, equals: "orbit" }
       - key: orbit_rate_dps
         binding: plugin.config
@@ -307,8 +396,9 @@ gcs:
         ui:
           widget: range
           label: "settings.orbitRate"
-          group: "settings.title"
+          group: position
           order: 16
+          unit: deg/s
           visible_if: { key: follow_mode, equals: "orbit" }
       - key: orbit_direction
         binding: plugin.config
@@ -317,10 +407,13 @@ gcs:
           enum: ["cw", "ccw"]
           default: "cw"
         ui:
-          widget: enum
+          widget: segmented
           label: "settings.orbitDirection"
-          group: "settings.title"
+          group: position
           order: 18
+          options:
+            - { value: "cw", label: "orbit_direction.cw" }
+            - { value: "ccw", label: "orbit_direction.ccw" }
           visible_if: { key: follow_mode, equals: "orbit" }
       - key: follow_height_m
         binding: plugin.config
@@ -333,8 +426,10 @@ gcs:
         ui:
           widget: range
           label: "settings.followHeight"
-          group: "settings.title"
+          help: "settings.followHeightHelp"
+          group: camera
           order: 20
+          unit: m
       - key: gimbal_point
         binding: plugin.config
         schema:
@@ -343,7 +438,8 @@ gcs:
         ui:
           widget: boolean
           label: "settings.gimbalPoint"
-          group: "settings.title"
+          help: "settings.gimbalPointHelp"
+          group: camera
           order: 30
       # The follow camera's geometry for an agent that does not report it on
       # the detection batches. The agent's camera roster wins when present;
@@ -358,8 +454,11 @@ gcs:
         ui:
           widget: number
           label: "settings.cameraHfov"
-          group: "settings.title"
+          help: "settings.cameraHfovHelp"
+          group: camera
           order: 40
+          unit: deg
+          unset: "settings.cameraReported"
       # Downward tilt below the horizon; 90 is straight down.
       - key: mount_pitch_deg
         binding: plugin.config
@@ -371,10 +470,12 @@ gcs:
         ui:
           widget: number
           label: "settings.mountPitch"
-          group: "settings.title"
+          help: "settings.mountPitchHelp"
+          group: camera
           order: 42
-      # What happens when the lock on the subject is lost. Two values, so
-      # surfaces render it as a STRICT | SMART toggle. strict: hold at a
+          unit: deg
+          unset: "settings.cameraReported"
+      # What happens when the lock on the subject is lost. strict: hold at a
       # latched point and wait for the operator. smart: predict where the
       # subject went, fly to a vantage point the pilot chooses and search
       # within search_budget_s, and designate a person that matches the
@@ -386,12 +487,16 @@ gcs:
           enum: ["strict", "smart"]
           default: "smart"
         ui:
-          widget: enum
+          widget: cards
           label: "settings.reacquireMode"
-          group: "settings.title"
+          group: lost
           order: 60
+          options:
+            - { value: "smart", label: "reacquire_mode.smart", description: "reacquire_mode.smartHelp" }
+            - { value: "strict", label: "reacquire_mode.strict", description: "reacquire_mode.strictHelp" }
       # What an uncertain lock does: keep following the prediction, or hold.
-      # Either way an unsure spell longer than 3 s is a loss.
+      # Either way an unsure spell longer than 3 s is a loss. Strict always
+      # holds, so the choice is only there with smart.
       - key: uncertain_mode
         binding: plugin.config
         schema:
@@ -399,10 +504,15 @@ gcs:
           enum: ["follow", "hold"]
           default: "follow"
         ui:
-          widget: enum
+          widget: segmented
           label: "settings.uncertainMode"
-          group: "settings.title"
+          help: "settings.uncertainModeHelp"
+          group: lost
           order: 61
+          options:
+            - { value: "follow", label: "uncertain_mode.follow" }
+            - { value: "hold", label: "uncertain_mode.hold" }
+          visible_if: { key: reacquire_mode, equals: "smart" }
       # Search for a lost subject from a vantage point. Turned back on at
       # every arm, so switching it off lasts one flight at most.
       - key: predictive_search
@@ -413,7 +523,8 @@ gcs:
         ui:
           widget: boolean
           label: "settings.predictiveSearch"
-          group: "settings.title"
+          help: "settings.predictiveSearchHelp"
+          group: lost
           order: 62
           visible_if: { key: reacquire_mode, equals: "smart" }
       - key: search_budget_s
@@ -427,9 +538,13 @@ gcs:
         ui:
           widget: range
           label: "settings.searchBudget"
-          group: "settings.title"
+          group: lost
           order: 63
-          visible_if: { key: reacquire_mode, equals: "smart" }
+          unit: s
+          visible_if:
+            all:
+              - { key: reacquire_mode, equals: "smart" }
+              - { key: predictive_search, equals: true }
       - key: search_radius_m
         binding: plugin.config
         schema:
@@ -441,9 +556,16 @@ gcs:
         ui:
           widget: range
           label: "settings.searchRadius"
-          group: "settings.title"
+          help: "settings.searchRadiusHelp"
+          group: lost
           order: 65
-          visible_if: { key: reacquire_mode, equals: "smart" }
+          unit: m
+          visible_if:
+            all:
+              - { key: reacquire_mode, equals: "smart" }
+              - { key: predictive_search, equals: true }
+      # Also caps the flight on the prediction, so it applies without the
+      # search.
       - key: search_speed_mps
         binding: plugin.config
         schema:
@@ -455,8 +577,9 @@ gcs:
         ui:
           widget: range
           label: "settings.searchSpeed"
-          group: "settings.title"
+          group: lost
           order: 66
+          unit: m/s
           visible_if: { key: reacquire_mode, equals: "smart" }
       - key: reacquire_min_similarity
         binding: plugin.config
@@ -469,8 +592,9 @@ gcs:
         ui:
           widget: range
           label: "settings.reacquireMinSimilarity"
-          group: "settings.title"
-          order: 64
+          help: "settings.reacquireMinSimilarityHelp"
+          group: lost
+          order: 67
           visible_if: { key: reacquire_mode, equals: "smart" }
       # The follow's speed limit: 6 m/s by default, the operator may raise it
       # to 10. A runner faster than the limit is caught up at the difference.
@@ -485,8 +609,9 @@ gcs:
         ui:
           widget: range
           label: "settings.maxSpeed"
-          group: "settings.title"
+          group: speed
           order: 70
+          unit: m/s
       # The clearance the pilot's planner keeps from obstacles while this
       # skill flies (overrides the pilot's default margin).
       - key: obstacle_margin_m
@@ -500,8 +625,10 @@ gcs:
         ui:
           widget: range
           label: "settings.obstacleMargin"
-          group: "settings.title"
+          help: "settings.obstacleMarginHelp"
+          group: speed
           order: 72
+          unit: m
       # The camera whose detections the follow loop consumes. A registry
       # picker: the operator pins a camera or leaves it on auto (the first
       # detect camera → any camera for the detection filter).
@@ -512,8 +639,9 @@ gcs:
         purpose: detect
         default: "auto"
         ui:
-          group: "settings.title"
-          order: 45
+          group: sees
+          help: "settings.designateCameraHelp"
+          order: 80
       # The detection model the follow loop consumes. A model picker bound to
       # the shared vision detector; it lists every registered detection model,
       # including the generic person model this plugin contributes.
@@ -526,8 +654,8 @@ gcs:
           widget: model
           task: detection
           label: "settings.detector"
-          group: "settings.title"
-          order: 50
+          group: sees
+          order: 85
     # The generic person/COCO detection model the picker offers.
     models:
       - id: coco-person

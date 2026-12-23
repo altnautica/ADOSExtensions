@@ -1,60 +1,97 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
-  "title": "Thermal Camera",
+  "title": "FLIR Lepton Thermal Camera",
   "properties": {
     "palette": {
       "type": "string",
       "title": "Palette",
-      "default": "ironbow",
-      "enum": ["ironbow", "rainbow", "grayscale"]
+      "enum": ["ironbow", "rainbow", "grayscale"],
+      "default": "ironbow"
     },
-    "agc": {
+    "range_mode": {
       "type": "string",
-      "title": "Auto-gain control",
-      "default": "linear",
-      "enum": ["linear", "histogram", "fixed"]
+      "title": "Colour range",
+      "description": "auto stretches the colours over the frame; fixed uses range_min_c to range_max_c.",
+      "enum": ["auto", "fixed"],
+      "default": "auto"
     },
-    "fixedRange": {
-      "type": "object",
-      "title": "Fixed range (when AGC is fixed)",
-      "properties": {
-        "minC": { "type": "number", "default": 0, "minimum": -40, "maximum": 200 },
-        "maxC": { "type": "number", "default": 100, "minimum": -40, "maximum": 400 }
-      }
+    "range_min_c": {
+      "type": "number",
+      "title": "Coldest colour at (C)",
+      "default": 0,
+      "minimum": -40,
+      "maximum": 400
     },
-    "spotMeter": {
-      "type": "object",
-      "title": "Spot meter",
-      "properties": {
-        "x": { "type": "integer", "default": 80, "minimum": 0, "maximum": 159 },
-        "y": { "type": "integer", "default": 60, "minimum": 0, "maximum": 119 }
-      }
+    "range_max_c": {
+      "type": "number",
+      "title": "Hottest colour at (C)",
+      "default": 100,
+      "minimum": -40,
+      "maximum": 400
     },
-    "isotherm": {
-      "type": "object",
-      "title": "Isotherm bands",
-      "properties": {
-        "enabled": { "type": "boolean", "default": false },
-        "lowerC": { "type": "number", "default": 30 },
-        "upperC": { "type": "number", "default": 60 }
-      }
+    "spot_x": {
+      "type": "integer",
+      "title": "Spot meter X (column)",
+      "default": 80,
+      "minimum": 0,
+      "maximum": 159
     },
-    "alarm": {
-      "type": "object",
-      "title": "Max-temperature alarm",
-      "properties": {
-        "enabled": { "type": "boolean", "default": false },
-        "thresholdC": { "type": "number", "default": 80 }
-      }
+    "spot_y": {
+      "type": "integer",
+      "title": "Spot meter Y (row)",
+      "default": 60,
+      "minimum": 0,
+      "maximum": 119
+    },
+    "isotherm_enabled": {
+      "type": "boolean",
+      "title": "Highlight a range",
+      "default": false
+    },
+    "isotherm_lower_c": {
+      "type": "number",
+      "title": "Highlight from (C)",
+      "default": 30,
+      "minimum": -40,
+      "maximum": 400
+    },
+    "isotherm_upper_c": {
+      "type": "number",
+      "title": "Highlight to (C)",
+      "default": 60,
+      "minimum": -40,
+      "maximum": 400
+    },
+    "alarm_enabled": {
+      "type": "boolean",
+      "title": "Temperature alarm",
+      "default": false
+    },
+    "alarm_threshold_c": {
+      "type": "number",
+      "title": "Alarm at (C)",
+      "default": 80,
+      "minimum": -40,
+      "maximum": 400
+    },
+    "gain": {
+      "type": "boolean",
+      "title": "High gain",
+      "description": "On shows small temperature differences; off can measure hotter things.",
+      "default": true
     },
     "ffc": {
-      "type": "object",
+      "type": "boolean",
       "title": "Flat-field correction",
-      "properties": {
-        "autoOnDisarm": { "type": "boolean", "default": true },
-        "autoIntervalMinutes": { "type": "integer", "default": 5, "minimum": 0, "maximum": 60 }
-      }
+      "description": "One-shot: set to true to run a correction; the agent clears it.",
+      "default": false
+    },
+    "palette_cycle": {
+      "type": "boolean",
+      "title": "Next palette",
+      "description": "One-shot: set to true to step to the next palette; the agent clears it.",
+      "default": false
     }
   }
 }

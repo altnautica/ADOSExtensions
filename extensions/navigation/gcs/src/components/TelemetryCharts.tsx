@@ -68,7 +68,7 @@ export function TelemetryCharts({ ctx, telemetry }: Props): JSX.Element {
       label: tr(t, "navigation.charts.flowQuality"),
       values: flowQualityRef.current,
       format: (v) => tr(t, "navigation.format.quality", { v: Math.round(v) }),
-      colorVar: "var(--vn-accent, #3a82ff)",
+      colorVar: "var(--accent-primary, #3A82FF)",
       yMin: 0,
       yMax: 255,
     },
@@ -77,7 +77,7 @@ export function TelemetryCharts({ ctx, telemetry }: Props): JSX.Element {
       label: tr(t, "navigation.charts.syncOffset"),
       values: syncOffsetRef.current,
       format: (v) => tr(t, "navigation.format.ms", { v: v.toFixed(2) }),
-      colorVar: "var(--vn-warn, #f59e0b)",
+      colorVar: "var(--status-warning, #F59E0B)",
       yMin: 0,
       yMax: 40,
     },
@@ -112,7 +112,7 @@ function Sparkline({ series, t }: { series: Series; t: TFn }): JSX.Element {
         x2={W}
         y1={H / 2}
         y2={H / 2}
-        stroke="var(--vn-border, rgba(255,255,255,0.08))"
+        stroke="var(--border-default, #222222)"
         strokeDasharray="2 2"
       />
     );
@@ -147,11 +147,11 @@ function pushAndCap(buf: number[], value: number): number[] {
 }
 
 const card: CSSProperties = {
-  background: "var(--vn-surface, rgba(255,255,255,0.02))",
-  border: "1px solid var(--vn-border, rgba(255,255,255,0.08))",
+  background: "var(--bg-secondary, #101010)",
+  border: "1px solid var(--border-default, #222222)",
   borderRadius: "0.5rem",
   padding: "0.875rem 1rem",
-  color: "var(--vn-text, #ededed)",
+  color: "var(--text-primary, #EDEDED)",
   display: "flex",
   flexDirection: "column",
   gap: "0.625rem",
@@ -160,7 +160,7 @@ const heading: CSSProperties = {
   fontSize: "0.8125rem",
   fontWeight: 600,
   margin: 0,
-  color: "var(--vn-text-2, #b4b4b4)",
+  color: "var(--text-secondary, #B4B4B4)",
 };
 const grid: CSSProperties = {
   display: "grid",
@@ -179,7 +179,7 @@ const labelRow: CSSProperties = {
 };
 const labelText: CSSProperties = {
   fontSize: "0.7rem",
-  color: "var(--vn-text-muted, #94a3b8)",
+  color: "var(--text-secondary, #B4B4B4)",
 };
 const valueText: CSSProperties = {
   fontSize: "0.75rem",

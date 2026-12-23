@@ -89,8 +89,8 @@ export async function mountOverlay(
   // earlier than the one before.
   const clock = new SampleClock();
   let spot: SpotMeterState = {
-    x: DEFAULT_THERMAL_CONFIG.spotMeter.x,
-    y: DEFAULT_THERMAL_CONFIG.spotMeter.y,
+    x: DEFAULT_THERMAL_CONFIG.spot_x,
+    y: DEFAULT_THERMAL_CONFIG.spot_y,
     temperatureC: null,
   };
 
@@ -115,8 +115,8 @@ export async function mountOverlay(
     );
     const hot =
       view.kind === "spot" &&
-      config.alarm.enabled &&
-      (spot.temperatureC ?? 0) >= config.alarm.thresholdC;
+      config.alarm_enabled &&
+      (spot.temperatureC ?? 0) >= config.alarm_threshold_c;
     readoutEl.classList.toggle("thm-overlay__readout--hot", hot);
     spotMarkerEl.hidden = view.kind !== "spot";
 
@@ -131,8 +131,15 @@ export async function mountOverlay(
       lastFrame,
       {
         palette: config.palette,
-        isotherm: config.isotherm,
-        fixedRange: config.agc === "fixed" ? config.fixedRange : undefined,
+        isotherm: {
+          enabled: config.isotherm_enabled,
+          lowerC: config.isotherm_lower_c,
+          upperC: config.isotherm_upper_c,
+        },
+        fixedRange:
+          config.range_mode === "fixed"
+            ? { minC: config.range_min_c, maxC: config.range_max_c }
+            : undefined,
       },
       imageData,
     );
@@ -196,7 +203,7 @@ export async function mountOverlay(
 
   function handleCanvasClick(event: MouseEvent): void {
     // Client-side spot metering needs the Y16 grid. On the lightweight
-    // read-back the reticle is fixed by the agent (centre), so a click is a
+    // read-back the agent measures at the configured point, so a click is a
     // no-op here.
     if (!lastFrame?.y16) return;
     const rect = canvasEl.getBoundingClientRect();
@@ -232,11 +239,7 @@ export async function mountOverlay(
   unsubs.push(
     ctx.config.onChange<ThermalCameraConfig>((next) => {
       config = { ...DEFAULT_THERMAL_CONFIG, ...next };
-      spot = {
-        x: config.spotMeter.x,
-        y: config.spotMeter.y,
-        temperatureC: spot.temperatureC,
-      };
+      spot = { ...spot, x: config.spot_x, y: config.spot_y };
       drawCurrentFrame();
       placeSpotMarker();
       updateReadout();

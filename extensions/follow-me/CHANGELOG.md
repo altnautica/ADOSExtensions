@@ -6,6 +6,23 @@ uses independent semantic versioning per extension.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-23
+
+### Added
+
+- The settings are in five sections: Position, Height and camera, If the subject is lost, Speed and clearance, What it sees. On a Mission Control that draws them, the position is a view from above whose drone can be dragged, the height a view from the side, and a loss the steps the drone takes in order. Close, Standard and Wide set the distance, the orbit radius and the height together.
+- Every setting shows its unit, in the operator's own unit system, and says in a sentence what it does. The camera's field of view and mount pitch read "Use what the camera reports" while they are not set.
+
+### Changed
+
+- The Follow-Me page shows the live report only. Its About list repeated the settings.
+- The Follow-Me page takes the colours of the Mission Control theme, so it no longer stays dark in the light theme.
+- The choice for an uncertain lock is offered with Smart only, and the search time and radius only while the search is on: the drone did not use them otherwise.
+
+### Removed
+
+- `detector` from the config schema. The setting belongs to the agent's shared detector, and Follow-Me never read a value of its own.
+
 ## [0.7.2] - 2026-11-28
 
 ### Changed

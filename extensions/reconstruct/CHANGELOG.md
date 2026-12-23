@@ -2,7 +2,13 @@
 
 All notable changes to the Reconstruct extension.
 
-## [Unreleased]
+## [1.1.0]
+
+### Changed
+
+- The Perception offload page shows on workstations and compute nodes too, where the serving settings are; it was offered on drones only.
+- Its settings are declared in the manifest, so the agent checks them and they also show on the node's Extensions page. The camera to send has a control.
+- The page names the paired workstations with the address to enter to always use one.
 
 ### Removed
 

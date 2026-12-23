@@ -3,94 +3,48 @@
   "type": "object",
   "title": "Gimbal Controller",
   "properties": {
-    "limits": {
-      "type": "object",
-      "title": "Axis limits",
-      "properties": {
-        "pitch_min_deg": {
-          "type": "number",
-          "title": "Pitch min (deg)",
-          "default": -90,
-          "minimum": -180,
-          "maximum": 0
-        },
-        "pitch_max_deg": {
-          "type": "number",
-          "title": "Pitch max (deg)",
-          "default": 30,
-          "minimum": 0,
-          "maximum": 180
-        },
-        "yaw_min_deg": {
-          "type": "number",
-          "title": "Yaw min (deg)",
-          "default": -180,
-          "minimum": -360,
-          "maximum": 0
-        },
-        "yaw_max_deg": {
-          "type": "number",
-          "title": "Yaw max (deg)",
-          "default": 180,
-          "minimum": 0,
-          "maximum": 360
-        },
-        "roll_min_deg": {
-          "type": "number",
-          "title": "Roll min (deg)",
-          "default": -45,
-          "minimum": -90,
-          "maximum": 0
-        },
-        "roll_max_deg": {
-          "type": "number",
-          "title": "Roll max (deg)",
-          "default": 45,
-          "minimum": 0,
-          "maximum": 90
-        }
-      }
+    "pitch_min_deg": {
+      "type": "number",
+      "title": "Lowest pitch (deg)",
+      "description": "No command points the gimbal lower than this; the Nadir action goes here.",
+      "default": -90,
+      "minimum": -180,
+      "maximum": 0
     },
-    "behavior": {
-      "type": "object",
-      "title": "Behaviour",
-      "properties": {
-        "retract_on_disarm": {
-          "type": "boolean",
-          "title": "Retract on disarm",
-          "default": true
-        },
-        "deploy_on_arm": {
-          "type": "boolean",
-          "title": "Deploy on arm",
-          "default": true
-        },
-        "follow_me_default_smoothing_s": {
-          "type": "number",
-          "title": "Follow-me smoothing (s)",
-          "default": 0.5,
-          "minimum": 0.0,
-          "maximum": 5.0
-        }
-      }
+    "pitch_max_deg": {
+      "type": "number",
+      "title": "Highest pitch (deg)",
+      "default": 30,
+      "minimum": 0,
+      "maximum": 180
     },
-    "prearm": {
-      "type": "object",
-      "title": "Pre-arm safety",
-      "properties": {
-        "require_healthy_gimbal": {
-          "type": "boolean",
-          "title": "Require healthy gimbal",
-          "default": true
-        },
-        "max_calibration_age_seconds": {
-          "type": "integer",
-          "title": "Max calibration age (seconds)",
-          "default": 86400,
-          "minimum": 60,
-          "maximum": 2592000
-        }
-      }
+    "yaw_min_deg": {
+      "type": "number",
+      "title": "Yaw to the left (deg)",
+      "default": -180,
+      "minimum": -360,
+      "maximum": 0
+    },
+    "yaw_max_deg": {
+      "type": "number",
+      "title": "Yaw to the right (deg)",
+      "default": 180,
+      "minimum": 0,
+      "maximum": 360
+    },
+    "roll_min_deg": {
+      "type": "number",
+      "title": "Roll to the left (deg)",
+      "default": -45,
+      "minimum": -90,
+      "maximum": 0
+    },
+    "roll_max_deg": {
+      "type": "number",
+      "title": "Roll to the right (deg)",
+      "default": 45,
+      "minimum": 0,
+      "maximum": 90
     },
     "camera_frame_width": {
       "type": "integer",
@@ -141,20 +95,28 @@
     "aim_invert_pitch": {
       "type": "boolean",
       "title": "Invert aim pitch",
-      "description": "Flip if the gimbal slews the wrong way on the bench in pitch. The pitch sign convention is unvalidated against hardware; this corrects a reversed pitch axis with no code change.",
+      "description": "Flip if the gimbal slews the wrong way in pitch while aiming.",
       "default": false
     },
     "aim_invert_yaw": {
       "type": "boolean",
       "title": "Invert aim yaw",
-      "description": "Flip if the gimbal slews the wrong way on the bench in yaw. The yaw sign convention is unvalidated against hardware; this corrects a reversed yaw axis with no code change.",
+      "description": "Flip if the gimbal slews the wrong way in yaw while aiming.",
       "default": false
     },
     "designate_camera": {
       "type": "string",
       "title": "Aim camera id",
-      "description": "Camera id whose detection stream drives the aim loop. Leave empty to consume every camera's detections.",
-      "default": ""
+      "description": "Camera id whose detections drive the aim loop. auto takes every camera's detections.",
+      "default": "auto"
+    },
+    "target_system": {
+      "type": "integer",
+      "title": "Vehicle system id",
+      "description": "MAVLink system id of the vehicle that carries the gimbal. Read when the extension starts.",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 255
     },
     "aim": {
       "type": "boolean",

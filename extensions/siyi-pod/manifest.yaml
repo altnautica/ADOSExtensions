@@ -1,7 +1,7 @@
 schema_version: 3
 id: com.altnautica.siyi-pod
 name: "ADOS SIYI Optical Pod"
-version: "0.6.5"
+version: "0.7.0"
 description: "Native driver for the SIYI optical-pod line (A2 mini, A8 mini, ZR10, ZR30, ZT6, ZT30) with per-model capability negotiation: gimbal, zoom, focus, photo/record, thermal palette and gain, and a laser rangefinder with subject geolocation."
 description_long: |
   Speaks the SIYI Gimbal Camera External SDK over UDP, TCP, or a TTL serial port
@@ -101,7 +101,7 @@ agent:
         inputSchema:
           type: object
           properties:
-            palette: { type: integer, minimum: 0, maximum: 7 }
+            palette: { type: integer, enum: [0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] }
       - name: capture_photo
         title: "Capture a photo"
         description: "Take a still on the pod."
@@ -247,26 +247,111 @@ gcs:
         default_binding: { key: "k" }
         activation: { via: config, config_key: photo }
         state: { via: event, topic: "siyi.pod.photo" }
+    settings:
+      - id: optics
+        title: "settings.optics"
+        icon: zoom-in
+        order: 10
+        visual:
+          kind: gauge
+          bind: { value: zoom }
+          live: { value: { topic: siyi, field: zoom } }
+      - id: gimbal
+        title: "settings.gimbal"
+        icon: move-3d
+        order: 20
+      - id: thermal
+        title: "settings.thermal"
+        description: "settings.thermalHelp"
+        icon: thermometer
+        order: 30
+        visual:
+          kind: palette
+          bind: { palette: palette }
+      - id: laser
+        title: "settings.laser"
+        icon: scan-line
+        order: 40
+      - id: connection
+        title: "settings.connection"
+        description: "settings.connectionHelp"
+        icon: signal
+        order: 50
+        collapsed: true
     parameters:
       - key: zoom
         binding: plugin.config
         schema: { type: number, minimum: 1, maximum: 180, step: 0.1, default: 1 }
-        ui: { widget: range, label: "settings.zoom", group: "settings.optics", order: 10 }
+        ui: { widget: range, label: "settings.zoom", help: "settings.zoomHelp", group: optics, order: 10, unit: "×", apply: live }
       - key: gimbal_mode
         binding: plugin.config
         schema: { type: string, enum: ["lock", "follow", "fpv"], default: "follow" }
-        ui: { widget: enum, label: "settings.gimbalMode", group: "settings.gimbal", order: 30 }
+        ui:
+          widget: cards
+          label: "settings.gimbalMode"
+          group: gimbal
+          order: 30
+          options:
+            - { value: follow, label: "mode.follow", description: "mode.followHelp" }
+            - { value: lock, label: "mode.lock", description: "mode.lockHelp" }
+            - { value: fpv, label: "mode.fpv", description: "mode.fpvHelp" }
+      # The codes of the vendor's SDK list. Code 1 is reserved.
       - key: palette
         binding: plugin.config
-        schema: { type: integer, minimum: 0, maximum: 7, default: 0 }
-        ui: { widget: number, label: "settings.palette", group: "settings.thermal", order: 40 }
+        schema: { type: integer, enum: [0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], default: 0 }
+        ui:
+          widget: palette
+          label: "settings.palette"
+          group: thermal
+          order: 40
+          options:
+            - { value: 0, label: "palette.0", ramp: white_hot }
+            - { value: 10, label: "palette.10", ramp: black_hot }
+            - { value: 2, label: "palette.2", ramp: sepia }
+            - { value: 3, label: "palette.3", ramp: ironbow }
+            - { value: 4, label: "palette.4", ramp: rainbow }
+            - { value: 5, label: "palette.5", ramp: night }
+            - { value: 6, label: "palette.6", ramp: aurora }
+            - { value: 7, label: "palette.7", ramp: red_hot }
+            - { value: 8, label: "palette.8", ramp: jungle }
+            - { value: 9, label: "palette.9", ramp: medical }
+            - { value: 11, label: "palette.11", ramp: glory_hot }
       - key: thermal_gain
         binding: plugin.config
         schema: { type: boolean, default: true }
-        ui: { widget: boolean, label: "settings.gain", group: "settings.thermal", order: 50 }
+        ui: { widget: boolean, label: "settings.gain", help: "settings.gainHelp", group: thermal, order: 50 }
       - key: laser_enabled
         binding: plugin.config
         schema: { type: boolean, default: false }
-        ui: { widget: boolean, label: "settings.laser", help: "settings.laserHelp", group: "settings.laser", order: 60 }
+        ui: { widget: boolean, label: "settings.laserArm", help: "settings.laserHelp", group: laser, order: 60, confirm: "settings.laserConfirm" }
+      # How the agent reaches the pod. A change reopens the link.
+      - key: transport
+        binding: plugin.config
+        schema: { type: string, enum: ["udp", "tcp", "uart"], default: "udp" }
+        ui:
+          widget: segmented
+          label: "settings.transport"
+          group: connection
+          order: 70
+          options:
+            - { value: udp, label: "transport.udp" }
+            - { value: tcp, label: "transport.tcp" }
+            - { value: uart, label: "transport.uart" }
+      - key: host
+        binding: plugin.config
+        schema: { type: string, pattern: "^[A-Za-z0-9.:-]+$", default: "192.168.144.25" }
+        ui: { widget: string, label: "settings.host", help: "settings.hostHelp", group: connection, order: 72 }
+      - key: port
+        binding: plugin.config
+        schema: { type: integer, minimum: 1, maximum: 65535, default: 37260 }
+        ui: { widget: number, label: "settings.port", group: connection, order: 74, visible_if: { key: transport, in: ["udp", "tcp"] } }
+      - key: serial_port
+        binding: plugin.config
+        schema: { type: string, pattern: "^/dev/[A-Za-z0-9/_.:-]+$", default: "/dev/ttyUSB0" }
+        ui: { widget: string, label: "settings.serialPort", group: connection, order: 76, visible_if: { key: transport, equals: uart } }
+      - key: system_id
+        binding: plugin.config
+        schema: { type: integer, minimum: 1, maximum: 255, default: 1 }
+        ui: { widget: number, label: "settings.systemId", help: "settings.systemIdHelp", group: connection, order: 78 }
   locales:
     - en

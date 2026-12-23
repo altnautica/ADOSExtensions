@@ -18,8 +18,6 @@ export const PALETTE_NAMES: ReadonlyArray<PaletteName> = [
   "grayscale",
 ];
 
-export type AgcMode = "linear" | "histogram" | "fixed";
-
 export interface ThermalFrame {
   /**
    * Agent wall-clock time (ms since the epoch) the read-back was measured.
@@ -75,39 +73,33 @@ export interface IsothermConfig {
   upperC: number;
 }
 
-export interface AlarmConfig {
-  enabled: boolean;
-  thresholdC: number;
-}
-
-export interface FfcConfig {
-  autoOnDisarm: boolean;
-  autoIntervalMinutes: number;
-}
-
-export interface FixedRangeConfig {
-  minC: number;
-  maxC: number;
-}
-
+/** The per-drone settings the overlay reads, one flat key each. */
 export interface ThermalCameraConfig {
   palette: PaletteName;
-  agc: AgcMode;
-  fixedRange: FixedRangeConfig;
-  spotMeter: { x: number; y: number };
-  isotherm: IsothermConfig;
-  alarm: AlarmConfig;
-  ffc: FfcConfig;
+  range_mode: "auto" | "fixed";
+  range_min_c: number;
+  range_max_c: number;
+  spot_x: number;
+  spot_y: number;
+  isotherm_enabled: boolean;
+  isotherm_lower_c: number;
+  isotherm_upper_c: number;
+  alarm_enabled: boolean;
+  alarm_threshold_c: number;
 }
 
 export const DEFAULT_THERMAL_CONFIG: ThermalCameraConfig = {
   palette: "ironbow",
-  agc: "linear",
-  fixedRange: { minC: 0, maxC: 100 },
-  spotMeter: { x: 80, y: 60 },
-  isotherm: { enabled: false, lowerC: 30, upperC: 60 },
-  alarm: { enabled: false, thresholdC: 80 },
-  ffc: { autoOnDisarm: true, autoIntervalMinutes: 5 },
+  range_mode: "auto",
+  range_min_c: 0,
+  range_max_c: 100,
+  spot_x: 80,
+  spot_y: 60,
+  isotherm_enabled: false,
+  isotherm_lower_c: 30,
+  isotherm_upper_c: 60,
+  alarm_enabled: false,
+  alarm_threshold_c: 80,
 };
 
 export const KELVIN_C_OFFSET = 273.15;

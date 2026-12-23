@@ -170,12 +170,6 @@
       "default": 1.5,
       "minimum": 0.8,
       "maximum": 5
-    },
-    "detector": {
-      "type": "string",
-      "title": "Detector model",
-      "description": "The detection model the follow loop consumes, bound to the shared vision detector. Lists every registered detection model, including the generic person model this plugin contributes.",
-      "default": "coco-person"
     }
   },
   "required": ["active"]

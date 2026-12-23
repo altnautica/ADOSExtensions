@@ -1,0 +1,20 @@
+# Moves a setting an older version stored as one nested map to one key per
+# value, which is how the host stores and checks settings. Linked by the
+# mapping extensions' agent halves. Workspace-internal; never published.
+[package]
+name = "ados-flat-config"
+version = "0.1.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "ADOS plugin config: carry nested stored values over to flat keys."
+
+[lib]
+name = "ados_flat_config"
+path = "src/lib.rs"
+
+[dependencies]
+ados-sdk = { workspace = true }
+rmpv = { workspace = true }

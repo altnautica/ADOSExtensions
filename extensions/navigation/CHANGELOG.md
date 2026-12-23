@@ -3,7 +3,15 @@
 All notable changes to the Navigation extension (Vision Navigation before
 1.0.0).
 
-## [Unreleased]
+## [1.1.0]
+
+### Changed
+
+- The Navigation page takes the colours of the Mission Control theme, so it no longer stays dark in the light theme.
+- Every setting has a control on the Navigation page: where the position comes from, what the autopilot flies on, optical flow, obstacles, the 3D map, the depth camera and its mount, the LiDAR and the stereo cameras. Before, they could only be written over the API.
+- Each setting is one flat key, which the agent checks against its range. `external_nav.origin_lla` became `origin_lat_deg`, `origin_lon_deg` and `origin_alt_m`; the depth camera's mount became `extrinsic.x_m` to `extrinsic.yaw_deg` (a stored quaternion is converted); `livox.lidar_ips` is text separated by commas; `voxmap.enabled` is `auto`, `on` or `off`. Settings a drone already holds are carried over the first time this version starts. `PUT /navigation/config` takes the flat keys only.
+- `rangefinder.driver` is gone: a rangefinder on the companion is the TF-Luna. A drone that stored `companion` without the driver, and so read the flight controller's, keeps doing that.
+- Removed `camera.device_path`, `bus_type`, `width`, `height` and `fps`, and `depth.realsense.height`. Nothing used them. The Sensors card no longer names `/dev/video0` when no camera is picked.
 
 ## [1.0.3] - 2026-11-22
 

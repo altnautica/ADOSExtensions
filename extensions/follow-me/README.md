@@ -372,14 +372,14 @@ and then holds for the operator like Strict.
 - **Target actions** (`contributes.target_actions`): click a detected subject
   in the host's cockpit overlay and pick **Follow this target** (hotkey `f`)
   or **Stop following** (hotkey `x`).
-- **Native settings** (`contributes.parameters`): distance, height, gimbal
-  point, camera, field of view, mount pitch, the re-acquire mode (a two-value
-  enum that hosts render as a Strict | Smart toggle), the uncertain-lock
-  mode, predictive search, the search time, radius and speed, the re-acquire
-  similarity, the speed cap and the detector model. The field of view and
-  mount pitch apply only where the camera roster does not give them.
-- **Node-detail tab** (`node.detail.tab`, drone profile): Specs and a live
-  read-back covering:
+- **Settings** (`contributes.settings` and `contributes.parameters`), drawn by
+  the host in five sections: Position, with a drawing of the drone round the
+  subject and the Close, Standard and Wide presets; Height and camera, seen
+  from the side; If the subject is lost, with the steps in order; Speed and
+  clearance; What it sees. The field of view and mount pitch apply only where
+  the camera roster does not give them.
+- **Node-detail tab** (`node.detail.tab`, drone profile): a live read-back
+  covering:
   - phase and lock;
   - range ± σ and the cues it came from;
   - height and its source;

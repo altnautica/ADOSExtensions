@@ -276,10 +276,10 @@ describe("NavigationTab", () => {
   });
 
   it("firmware.type px4 renders Px4VisionParams", () => {
-    const firmware = firmwareFromConfig({ firmware: { type: "px4" } });
+    const firmware = firmwareFromConfig({ "firmware.type": "px4" });
     expect(firmware).toBe("px4");
-    expect(firmwareFromConfig({ firmware: { type: "betafly" } })).toBeNull();
-    expect(firmwareFromConfig({})).toBeNull();
+    expect(firmwareFromConfig({ "firmware.type": "betafly" })).toBeNull();
+    expect(firmwareFromConfig({})).toBe("ardupilot");
     render(
       <NavigationTab
         ctx={fakeCtx()}

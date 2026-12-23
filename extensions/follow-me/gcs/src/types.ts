@@ -302,53 +302,6 @@ export interface RawFollowState {
   speed_limit_mps?: number | null;
 }
 
-/** The per-drone config the tab reads through ctx.config. */
-export interface FollowConfig {
-  active: boolean;
-  follow_distance_m: number;
-  follow_height_m: number;
-  gimbal_point: boolean;
-  designate_camera: string;
-  reacquire_mode: ReacquireMode;
-  reacquire_min_similarity: number;
-  uncertain_mode: UncertainMode;
-  predictive_search: boolean;
-  search_budget_s: number;
-  search_radius_m: number;
-  search_speed_mps: number;
-  max_speed_mps: number;
-  follow_mode: FollowMode;
-  follow_angle_deg: number;
-  follow_angle_auto: boolean;
-  orbit_radius_m: number;
-  orbit_rate_dps: number;
-  orbit_direction: OrbitDirection;
-  obstacle_margin_m: number;
-}
-
-export const DEFAULT_CONFIG: FollowConfig = {
-  active: false,
-  follow_distance_m: 6,
-  follow_height_m: 4,
-  gimbal_point: true,
-  designate_camera: "auto",
-  reacquire_mode: "smart",
-  reacquire_min_similarity: 0.75,
-  uncertain_mode: "follow",
-  predictive_search: true,
-  search_budget_s: 25,
-  search_radius_m: 12,
-  search_speed_mps: 2,
-  max_speed_mps: 6,
-  follow_mode: "follow",
-  follow_angle_deg: 180,
-  follow_angle_auto: false,
-  orbit_radius_m: 8,
-  orbit_rate_dps: 10,
-  orbit_direction: "cw",
-  obstacle_margin_m: 1.5,
-};
-
 /** Empty follow state baseline before the first read-back arrives. */
 export const EMPTY_FOLLOW_STATE: FollowState = {
   active: false,

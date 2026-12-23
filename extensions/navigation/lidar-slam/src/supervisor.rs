@@ -380,6 +380,7 @@ pub async fn supervise(ctx: PluginContext, cancel: Shutdown) {
         out,
         shared: Arc::new(Shared::default()),
     };
+    crate::settings::carry_nested(&ctx).await;
     let forwarder = tokio::spawn(crate::publish::forward(ctx.clone(), out_rx, cancel.clone()));
     let http = serve_http(&ctx, feeds.shared.clone(), cancel.clone());
     let profile = match ctx.node.info().await {

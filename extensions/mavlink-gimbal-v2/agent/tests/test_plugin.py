@@ -140,7 +140,7 @@ async def test_on_start_subscribes_and_registers_component() -> None:
     await plugin.on_start(ctx)
     try:
         assert ctx.vision.callback is not None
-        # designate_camera defaults to "" -> None (all cameras).
+        # Every camera is subscribed; the aim loop filters to the pinned one.
         assert ctx.vision.camera_id is None
         assert (154, "gimbal") in ctx.mavlink.registered
         assert any(t == "sensor.gimbal.health" for t, _ in ctx.events.published)
@@ -310,14 +310,66 @@ async def test_rate_mode_sends_a_rate_command() -> None:
 
 
 @pytest.mark.asyncio
-async def test_pinned_designate_camera_filters_the_subscription() -> None:
-    ctx = FakeCtx(live={"aim": False, "designate_camera": "uvc-1"})
+async def test_only_the_pinned_camera_drives_the_aim() -> None:
+    ctx = FakeCtx(live={"aim": True, "designate_camera": "uvc-1"})
     plugin = GimbalV2Plugin()
     await plugin.on_start(ctx)
     try:
-        # A pinned id filters the detection subscription to that camera; auto /
-        # empty subscribes to all (None), the default other tests cover.
-        assert ctx.vision.camera_id == "uvc-1"
+        await _settle()
+        ctx.mavlink.sent.clear()
+        # The batch comes from uvc-0.
+        await ctx.vision.callback(_locked_batch("locked", track_id=7))
+        await _settle()
+        assert ctx.mavlink.sent == []
+
+        await ctx.config.set("designate_camera", "uvc-0")
+        await plugin.poll_control_once(now=5000.0)
+        await ctx.vision.callback(_locked_batch("locked", track_id=7))
+        await _settle()
+        assert len(ctx.mavlink.sent) == 1
+    finally:
+        await plugin.on_stop(ctx)
+
+
+@pytest.mark.asyncio
+async def test_a_changed_travel_limit_bounds_the_next_command() -> None:
+    ctx = FakeCtx(live={"aim": False})
+    plugin = GimbalV2Plugin()
+    await plugin.on_start(ctx)
+    try:
+        await ctx.config.set("pitch_min_deg", -40)
+        await ctx.config.set("nadir", True)
+        await _settle()
+        ctx.mavlink.sent.clear()
+        await plugin.poll_control_once(now=5000.0)
+        await _settle()
+        assert _decode(ctx.mavlink.sent[0][0]).param1 == -40.0
+    finally:
+        await plugin.on_stop(ctx)
+
+
+@pytest.mark.asyncio
+async def test_stored_nested_limits_are_carried_to_their_own_keys_once() -> None:
+    ctx = FakeCtx(
+        live={"limits": {"pitch_min_deg": -60, "yaw_max_deg": 90}, "yaw_max_deg": 45}
+    )
+    plugin = GimbalV2Plugin()
+    await plugin.on_start(ctx)
+    try:
+        caps = plugin.driver.capabilities(plugin.session)
+        # A key that already had a value of its own keeps it.
+        assert (caps.pitch_min_deg, caps.yaw_max_deg) == (-60.0, 45.0)
+        assert await ctx.config.get("pitch_min_deg") == -60
+        assert await ctx.config.get("limits") is None
+    finally:
+        await plugin.on_stop(ctx)
+
+    # Taking the value back to its default later is not undone by a restart.
+    ctx.config._live.pop("pitch_min_deg")
+    plugin = GimbalV2Plugin()
+    await plugin.on_start(ctx)
+    try:
+        assert plugin.driver.capabilities(plugin.session).pitch_min_deg == -90.0
     finally:
         await plugin.on_stop(ctx)
 

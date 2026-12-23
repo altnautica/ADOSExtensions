@@ -1,0 +1,1 @@
+the string 'settings.pace' is not in locales/en.json

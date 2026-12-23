@@ -18,13 +18,13 @@ import type { FollowPhase, LockState } from "./types";
 export function lockColor(lockState: LockState | null): string {
   switch (lockState) {
     case "locked":
-      return "var(--fm-success, #22c55e)";
+      return "var(--status-success, #22C55E)";
     case "uncertain":
-      return "var(--fm-warning, #f59e0b)";
+      return "var(--status-warning, #F59E0B)";
     case "lost":
-      return "var(--fm-error, #ef4444)";
+      return "var(--status-error, #F25050)";
     default:
-      return "var(--fm-tertiary, #94a3b8)";
+      return "var(--text-tertiary, #909090)";
   }
 }
 
@@ -40,19 +40,19 @@ export function phaseColor(phase: FollowPhase): string {
     case "searching":
       return "var(--hud-coast, #f59e0b)";
     case "holding-await-operator":
-      return "var(--fm-error, #ef4444)";
+      return "var(--status-error, #F25050)";
     case "holding":
       return "var(--hud-warn, #f59e0b)";
     case "acquiring":
       return "var(--hud-track, #FF5A1F)";
     default:
-      return "var(--fm-tertiary, #94a3b8)";
+      return "var(--text-tertiary, #909090)";
   }
 }
 
 export const card: CSSProperties = {
-  background: "var(--fm-surface, rgba(255,255,255,0.03))",
-  border: "1px solid var(--fm-border, rgba(255,255,255,0.08))",
+  background: "var(--bg-secondary, #101010)",
+  border: "1px solid var(--border-default, #222222)",
   borderRadius: "0.5rem",
   padding: "0.75rem 0.875rem",
 };
@@ -63,7 +63,7 @@ export const sectionTitle: CSSProperties = {
   fontWeight: 600,
   textTransform: "uppercase",
   letterSpacing: "0.04em",
-  color: "var(--fm-text-muted, #94a3b8)",
+  color: "var(--text-secondary)",
 };
 
 export const labelRow: CSSProperties = {
@@ -75,19 +75,7 @@ export const labelRow: CSSProperties = {
   padding: "0.25rem 0",
 };
 
-/** Every row label reads in the same muted tone. The tab container defines
- * the `--fm-text-muted` default, so a host theme can still override it. */
+/** Every row label reads in the same muted tone. */
 export const mutedLabel: CSSProperties = {
-  color: "var(--fm-text-muted)",
-};
-
-export const inputStyle: CSSProperties = {
-  background: "var(--fm-input-bg, #0a0a0a)",
-  border: "1px solid var(--fm-border, rgba(255,255,255,0.12))",
-  borderRadius: "0.375rem",
-  color: "var(--fm-text, #ededed)",
-  fontSize: "0.8125rem",
-  padding: "0.3rem 0.5rem",
-  width: "6.5rem",
-  boxSizing: "border-box",
+  color: "var(--text-secondary)",
 };

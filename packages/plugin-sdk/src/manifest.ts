@@ -105,7 +105,8 @@ export interface ParameterUi {
   group?: string;
   /** Helper/description text. */
   help?: string;
-  /** Shown in the control. `m` and `m/s` follow the operator's unit setting. */
+  /** Shown in the control. `m` and `m/s` follow the operator's unit setting,
+   * and `rad` is shown in degrees. */
   unit?: string;
   /** The choices of an enum or a small integer range, in order. */
   options?: readonly SettingOption[];
@@ -204,6 +205,11 @@ export interface PluginSettingsContribution {
   order?: number;
   /** Start folded, with a count of the settings that differ from default. */
   collapsed?: boolean;
+  /** Id of the plugin's own `agent_pages[]` entry this section is drawn
+   * under. Absent, it shows with the plugin's other settings only. */
+  page?: string;
+  /** The kinds of node the section applies to. Absent means every one. */
+  profile?: NodeProfile[];
   /** Drawing beside the controls. */
   visual?: SettingsVisual;
   /** Values an operator can stage with one press. */

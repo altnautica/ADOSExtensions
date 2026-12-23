@@ -5,10 +5,15 @@
   "description": "Settings of the Reconstruct extension on this node.",
   "additionalProperties": false,
   "properties": {
+    "reconstruct.offload.compute_node_addr": {
+      "type": "string",
+      "title": "Compute node",
+      "description": "An address and port, such as 192.168.1.20:8092."
+    },
     "reconstruct.offload.enabled": {
       "type": "string",
-      "title": "Perception offload",
-      "description": "auto offloads detection when the drone has no accelerator and a compute node is reachable on the LAN; on forces offload; off never offloads.",
+      "title": "Detect on another computer",
+      "description": "Automatic does it when this drone has no accelerator and a compute node is found.",
       "enum": [
         "auto",
         "on",
@@ -16,43 +21,24 @@
       ],
       "default": "auto"
     },
-    "reconstruct.offload.compute_node_addr": {
-      "type": [
-        "string",
-        "null"
-      ],
-      "title": "Compute node address",
-      "description": "Pin a compute node as host:port for perception offload, the live scan stream and reconstruction tools. Empty discovers one on the LAN.",
-      "default": null
+    "reconstruct.offload_camera": {
+      "type": "string",
+      "title": "Camera to send"
+    },
+    "reconstruct.serving.detector_model": {
+      "type": "string",
+      "title": "Detector",
+      "description": "The id of an installed model."
     },
     "reconstruct.serving.enabled": {
       "type": "string",
-      "title": "Serve perception offload",
-      "description": "auto accepts and serves LAN offload sessions; on forces serving; off never serves.",
+      "title": "Accept drones",
       "enum": [
         "auto",
         "on",
         "off"
       ],
       "default": "auto"
-    },
-    "reconstruct.serving.detector_model": {
-      "type": [
-        "string",
-        "null"
-      ],
-      "title": "Served detector model",
-      "description": "Model id of the detector served to drones. Empty uses the node's default.",
-      "default": null
-    },
-    "reconstruct.offload_camera": {
-      "type": [
-        "string",
-        "null"
-      ],
-      "title": "Offload camera",
-      "default": null,
-      "description": "The camera id perception offload streams when the vision engine has no main tap. Empty uses the main tap."
     }
   }
 }

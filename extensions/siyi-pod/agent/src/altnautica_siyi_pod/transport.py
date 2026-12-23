@@ -93,6 +93,7 @@ class MockTransport:
         self.recording = False
         self.gimbal_mode = "follow"
         self.palette = 0
+        self.high_gain = True
         self.photos_taken = 0
         # Image-source assignment the mock records (stream_id -> source_id) plus
         # the on-pod split/PiP toggle, so tests assert the source routing.
@@ -184,6 +185,9 @@ class MockTransport:
             return self._ack(cmd, seq)
         if cmd == C.CMD_THERMAL_PALETTE and f.data:
             self.palette = f.data[0]
+            return self._ack(cmd, seq)
+        if cmd == C.CMD_THERMAL_GAIN and f.data:
+            self.high_gain = f.data[0] == 1
             return self._ack(cmd, seq)
         if cmd == C.CMD_SET_IMAGE_SOURCE and len(f.data) >= 2:
             self.image_sources[f.data[0]] = f.data[1]

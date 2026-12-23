@@ -1,0 +1,1 @@
+preset 'slow' sets 'speed' to 11, which is over the maximum 10

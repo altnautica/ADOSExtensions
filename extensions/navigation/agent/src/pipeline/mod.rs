@@ -98,6 +98,7 @@ impl Plugin for NavigationPlugin {
     }
 
     async fn on_start(&mut self, ctx: &PluginContext) -> Result<(), ClientError> {
+        live_config::carry_nested(ctx).await;
         let live = live_config::read_live(ctx).await.unwrap_or_default();
         let merged = live_config::merge(&self.static_config, &live);
         let cfg = NavigationConfig::from_map(&merged).unwrap_or_else(|e| {
@@ -156,7 +157,7 @@ impl Plugin for NavigationPlugin {
                 .map(|s| s.to_string())
                 .collect();
             h.companion_state = Some(CompanionState::Inactive);
-            h.recommended_camera_id = Some(cfg.camera.reported_camera().to_string());
+            h.recommended_camera_id = cfg.camera.flow_camera().map(str::to_string);
             h.imu_source = Some(crate::imu::SOURCE_ID_MAVLINK_RAW_IMU.to_string());
             if cfg.rangefinder.topology != Topology::None {
                 h.rangefinder_topology = Some(cfg.rangefinder.topology.as_str().to_string());
@@ -437,17 +438,13 @@ fn build_rangefinder(
     cfg: &NavigationConfig,
     relay: Arc<RelayDistanceSensor>,
 ) -> Box<dyn Rangefinder> {
-    match (cfg.rangefinder.topology, cfg.rangefinder.driver.as_str()) {
-        (Topology::None, _) => Box::new(NoRangefinder),
-        (Topology::Companion, "tfluna_uart") => {
-            let dev = cfg
-                .rangefinder
-                .device
-                .clone()
-                .unwrap_or_else(|| "/dev/ttyUSB0".into());
-            Box::new(TfLunaUart::spawn(dev, cfg.rangefinder.baud))
-        }
-        _ => Box::new(ArcRelay(relay)),
+    match cfg.rangefinder.topology {
+        Topology::None => Box::new(NoRangefinder),
+        Topology::Companion => Box::new(TfLunaUart::spawn(
+            cfg.rangefinder.device.clone(),
+            cfg.rangefinder.baud,
+        )),
+        Topology::Fc => Box::new(ArcRelay(relay)),
     }
 }
 

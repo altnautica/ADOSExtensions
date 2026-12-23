@@ -13,14 +13,14 @@ interface Props {
 }
 
 const COLORS: Record<EstimatorState, string> = {
-  off: "var(--vn-muted, #6b7280)",
-  init: "var(--vn-warn, #f59e0b)",
-  converging: "var(--vn-warn, #f59e0b)",
-  converged: "var(--vn-ok, #34d399)",
-  degraded: "var(--vn-warn, #f59e0b)",
-  failed: "var(--vn-error, #ef4444)",
+  off: "var(--text-tertiary, #909090)",
+  init: "var(--status-warning, #F59E0B)",
+  converging: "var(--status-warning, #F59E0B)",
+  converged: "var(--status-success, #22C55E)",
+  degraded: "var(--status-warning, #F59E0B)",
+  failed: "var(--status-error, #F25050)",
 };
-const MUTED = "var(--vn-muted, #6b7280)";
+const MUTED = "var(--text-tertiary, #909090)";
 
 /** The estimator state, or "No data" with its age when the navigation
  * block is stale or has not arrived. */

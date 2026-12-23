@@ -61,11 +61,13 @@ export interface LiveReading {
   field: string;
 }
 
-/** The parameters each built-in drawing understands, by role. */
+/** The parameters each built-in drawing understands, by role. A `pitch` or
+ * `tilt` counts degrees down from level; an `elevation` counts them up, so -90
+ * looks straight down. */
 export const VISUAL_ROLES = {
   orbit: ["mode", "distance", "angle", "radius", "direction", "rate"],
   "side-view": ["height", "distance", "tilt", "fov"],
-  "camera-cone": ["fov", "pitch"],
+  "camera-cone": ["fov", "pitch", "elevation"],
   "travel-limits": ["pitch_min", "pitch_max", "yaw_min", "yaw_max", "roll_min", "roll_max"],
   band: ["lower", "upper"],
   palette: ["palette"],

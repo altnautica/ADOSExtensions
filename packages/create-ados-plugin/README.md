@@ -54,14 +54,15 @@ example. It demonstrates the full platform from one manifest:
 - a flight **Skill** in the cockpit Skill Bar,
 - a **node-detail tab** (the `node.detail.tab` slot, narrowed to the
   `drone` profile),
-- native declarative **settings** (`contributes.parameters`): a range
-  slider, an enum dropdown, and a **model picker** bound to
-  `engine.detector`,
+- native declarative **settings** (`contributes.settings` and
+  `contributes.parameters`): a section with a drawing, a range slider, a
+  choice of words, and a **model picker** bound to `engine.detector`,
 - and a **model requirement** (`contributes.models`) with per-board
   variants, shipped commented out until you point it at a real artifact
   and its sha256.
 
-The other templates stay minimal.
+The **gcs-only** template has one settings section with one drawing. The
+other templates stay minimal.
 
 ## License
 

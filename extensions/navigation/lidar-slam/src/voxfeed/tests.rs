@@ -450,12 +450,12 @@ fn the_map_runs_by_default_only_on_a_3d_or_depth_sensor() {
     };
     assert!(planar.active(s(false, true, false)));
     let off = VoxmapSettings {
-        enabled: Some(false),
+        enabled: super::config::VoxRun::Off,
         ..d.clone()
     };
     assert!(!off.active(s(true, false, true)));
     let on = VoxmapSettings {
-        enabled: Some(true),
+        enabled: super::config::VoxRun::On,
         ..d
     };
     assert!(on.active(s(false, false, false)));
@@ -463,29 +463,23 @@ fn the_map_runs_by_default_only_on_a_3d_or_depth_sensor() {
 
 #[test]
 fn the_config_key_resolves_and_refuses_bad_values() {
-    use std::collections::BTreeMap;
+    use super::config::resolve;
+    use ados_mapping_pose::config::flat;
     let key = crate::settings::KEY_VOXMAP;
-    let empty = BTreeMap::new();
     assert_eq!(
-        super::config::resolve(&empty, key).unwrap(),
+        resolve(&Default::default(), key).unwrap(),
         VoxmapSettings::default()
     );
-    let mut v = BTreeMap::new();
-    v.insert(
-        key.to_string(),
-        serde_json::json!({"planar": true, "window": "fine", "esdf_every": 2}),
-    );
-    let s = super::config::resolve(&v, key).unwrap();
+    let load = |v: serde_json::Value| resolve(&flat(key, &v), key);
+    let s = load(serde_json::json!({"planar": true, "window": "fine", "esdf_every": 2})).unwrap();
     assert!(s.planar);
     assert_eq!(s.map_config().dims, ados_voxmap::FINE_DIMS);
     assert_eq!(s.map_config().esdf_every, 2);
-    v.insert(key.to_string(), serde_json::json!({"esdf_every": 0}));
-    assert!(super::config::resolve(&v, key).is_err());
-    v.insert(
-        key.to_string(),
+    for bad in [
+        serde_json::json!({"esdf_every": 0}),
         serde_json::json!({"depth_max_range_m": 50.0}),
-    );
-    assert!(super::config::resolve(&v, key).is_err());
-    v.insert(key.to_string(), serde_json::json!({"bogus": 1}));
-    assert!(super::config::resolve(&v, key).is_err());
+        serde_json::json!({"bogus": 1}),
+    ] {
+        assert!(load(bad.clone()).is_err(), "{bad}");
+    }
 }

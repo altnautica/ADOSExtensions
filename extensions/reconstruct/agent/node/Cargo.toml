@@ -4,7 +4,7 @@
 # job-API mDNS advert (published through the host).
 [package]
 name = "reconstruct-node"
-version = "1.0.0"
+version = "1.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

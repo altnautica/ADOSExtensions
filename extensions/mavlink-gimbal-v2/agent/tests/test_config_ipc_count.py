@@ -1,11 +1,13 @@
 """Idle config IPC: the control tick reads only the one-shot keys; the aim and
-rate-mode flags refresh once a second and never per detection batch."""
+rate-mode flags and the settings refresh once a second and never per detection
+batch."""
 
 from __future__ import annotations
 
 import pytest
 
 from altnautica_gimbal_v2.plugin import GimbalV2Plugin
+from altnautica_gimbal_v2.settings import SETTING_KEYS
 
 from .test_plugin import FakeConfigKv, FakeCtx, _locked_batch, _settle
 
@@ -35,9 +37,10 @@ async def test_tick_reads_one_shot_keys_and_refreshes_state_at_1hz() -> None:
             await plugin.poll_control_once(now=1000.0 + i * 0.2)
             per_tick.append(list(ctx.config.gets))
 
-        assert per_tick[0] == ["aim", "rate_mode", *ONE_SHOT]
+        refresh = ["aim", "rate_mode", *SETTING_KEYS]
+        assert per_tick[0] == [*refresh, *ONE_SHOT]
         assert per_tick[1:5] == [ONE_SHOT] * 4
-        assert per_tick[5] == ["aim", "rate_mode", *ONE_SHOT]
+        assert per_tick[5] == [*refresh, *ONE_SHOT]
     finally:
         await plugin.on_stop(ctx)
 

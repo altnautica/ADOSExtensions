@@ -22,5 +22,21 @@ gcs:
         slot: fc.tab
         title: "Hello"
         order: 99
+    # Native settings the host draws on the node's Extensions page. A section
+    # is a card; a parameter joins it through `ui.group`. The section's drawing
+    # is bound to the parameter, so dragging its mark sets the value.
+    settings:
+      - id: text
+        title: "settings.text.title"
+        description: "settings.text.description"
+        icon: type
+        visual:
+          kind: gauge
+          bind: { value: text_size }
+    parameters:
+      - key: text_size
+        binding: plugin.config
+        schema: { type: integer, minimum: 10, maximum: 32, default: 12 }
+        ui: { widget: range, label: "settings.textSize", group: text, unit: px }
   locales:
     - en

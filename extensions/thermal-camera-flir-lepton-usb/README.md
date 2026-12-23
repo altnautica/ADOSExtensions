@@ -15,7 +15,7 @@ Hybrid extension that adds a FLIR Lepton 3.5 radiometric thermal driver
 and cockpit surfaces to ADOS. The agent half drives a PureThermal 2 USB
 UVC dongle: it discovers and opens the device, locks the radiometric
 linear resolution, converts Y16 counts to degrees Celsius via TLinear,
-meters a centre-reticle spot plus the frame extrema, and publishes that
+meters a spot the operator places plus the frame extrema, and publishes that
 read-back for the overlay. The GCS half mounts a thermal video overlay
 with a spot meter, three palettes, and a configurable isotherm band.
 
@@ -59,7 +59,7 @@ scripts/pack.sh thermal-camera-flir-lepton-usb
 | Slot | Purpose |
 |------|---------|
 | `video.overlay` | Thermal canvas, spot readout (dimmed with its age once frames stop), and the palette the agent applied, above the video pane. |
-| `settings.section` | Native palette and gain settings the agent reads each control tick. |
+| `settings.section` | Palette and colour range, a highlighted range, the spot meter's point, a temperature alarm and the sensor gain. The agent reads the palette, spot point and gain on each control tick; the overlay reads the rest. |
 | Flight Skills | Cycle palette and flat field correction, fired from the Skill Bar. |
 
 ## Telemetry channels

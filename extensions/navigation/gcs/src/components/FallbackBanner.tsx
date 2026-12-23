@@ -76,11 +76,11 @@ const banner = (isFailed: boolean): CSSProperties => ({
   gap: "0.75rem",
   padding: "0.625rem 0.875rem",
   borderRadius: "0.5rem",
-  border: `1px solid ${isFailed ? "var(--vn-error, #ef4444)" : "var(--vn-warn, #f59e0b)"}`,
+  border: `1px solid ${isFailed ? "var(--status-error, #F25050)" : "var(--status-warning, #F59E0B)"}`,
   background: isFailed
-    ? "color-mix(in srgb, var(--vn-error, #ef4444) 12%, transparent)"
-    : "color-mix(in srgb, var(--vn-warn, #f59e0b) 12%, transparent)",
-  color: "var(--vn-text, #ededed)",
+    ? "color-mix(in srgb, var(--status-error, #F25050) 12%, transparent)"
+    : "color-mix(in srgb, var(--status-warning, #F59E0B) 12%, transparent)",
+  color: "var(--text-primary, #EDEDED)",
 });
 const iconBlock = (isFailed: boolean): CSSProperties => ({
   width: "1.75rem",
@@ -89,7 +89,7 @@ const iconBlock = (isFailed: boolean): CSSProperties => ({
   alignItems: "center",
   justifyContent: "center",
   borderRadius: "50%",
-  background: isFailed ? "var(--vn-error, #ef4444)" : "var(--vn-warn, #f59e0b)",
+  background: isFailed ? "var(--status-error, #F25050)" : "var(--status-warning, #F59E0B)",
   color: "white",
   fontWeight: 700,
   fontSize: "0.95rem",
@@ -106,5 +106,5 @@ const title: CSSProperties = {
 };
 const body: CSSProperties = {
   fontSize: "0.75rem",
-  color: "var(--vn-text-2, #b4b4b4)",
+  color: "var(--text-secondary, #B4B4B4)",
 };

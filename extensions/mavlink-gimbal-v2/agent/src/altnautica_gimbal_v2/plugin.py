@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import math
 import time
 from typing import Any
 
@@ -33,10 +32,16 @@ from ados.sdk.cameras import CAMERA_SELECTOR_AUTO
 from ados.sdk.tracking import LOCK_LOCKED, EffectiveLock, LockedTargetTracker
 
 from altnautica_gimbal_v2 import attitude as gimbal_attitude
-from altnautica_gimbal_v2.aim import AimConfig, GimbalAimController
+from altnautica_gimbal_v2.aim import GimbalAimController
 from altnautica_gimbal_v2.control import GimbalControlMixin
 from altnautica_gimbal_v2.ctx_router import ONBOARD_COMPUTER_COMP_ID, _CtxRouter
 from altnautica_gimbal_v2.mavlink_driver import MavlinkGimbalDriver
+from altnautica_gimbal_v2.settings import (
+    CAMERA_KEY,
+    LIMITS,
+    SettingsReader,
+    aim_config,
+)
 from altnautica_gimbal_v2.tools import GimbalToolsMixin
 
 log = logging.getLogger(__name__)
@@ -44,6 +49,10 @@ log = logging.getLogger(__name__)
 # The extension speaks the open MAVLink Gimbal Manager Protocol v2 only; the
 # transport label reported on the health event and the status tool.
 _TRANSPORT = "mavlink"
+
+# The MAVLink component a gimbal manager answers on. The manifest reserves it
+# for this plugin.
+_GIMBAL_COMPONENT_ID = 154
 
 # The ``gimbal`` telemetry channel is republished at most this often. The
 # gimbal reports its attitude far faster, and every publish is a host write.
@@ -69,8 +78,13 @@ class GimbalV2Plugin(GimbalControlMixin, GimbalToolsMixin):
         self._aim_active = False
         # Monotonic time of the last state-key refresh; None forces one.
         self._state_refreshed_at: float | None = None
-        # The pitch (degrees) the nadir Skill points the gimbal to (straight
-        # down): the driver's lower pitch limit, resolved from its caps.
+        # Reads the operator's settings; what it read last, and the camera
+        # whose detections drive the aim loop (``None``: every camera).
+        self._settings_reader: SettingsReader | None = None
+        self._settings: dict[str, Any] = {}
+        self._aim_camera: str | None = None
+        # The pitch (degrees) the nadir Skill points the gimbal to: the lower
+        # pitch limit.
         self._nadir_pitch = -90.0
         self._control_task: asyncio.Task | None = None
         # Last rate-mode value published as a state event, so the rate-mode
@@ -90,40 +104,9 @@ class GimbalV2Plugin(GimbalControlMixin, GimbalToolsMixin):
         self._loop = asyncio.get_running_loop()
 
         target_system = int(await self._cfg("target_system", 1))
-        target_component = int(await self._cfg("target_component", 154))
-        limits = await self._cfg("limits", {})
-        # The aim-loop geometry comes from per-drone config, which the GCS
-        # widget bounds but an MCP client, a restored config file or a direct
-        # write does not. config-schema.json is the public contract, so each
-        # value is checked against the range it declares and falls back to the
-        # documented default when it is outside — an out-of-range gain or field
-        # of view otherwise scales straight into the commanded gimbal rate.
-        frame_width = await self._cfg_bounded(
-            "camera_frame_width", default=1280.0, low=1.0, high=None
-        )
-        frame_height = await self._cfg_bounded(
-            "camera_frame_height", default=720.0, low=1.0, high=None
-        )
-        hfov_deg = await self._cfg_bounded(
-            "camera_hfov_deg", default=66.0, low=1.0, high=180.0
-        )
-        vfov_deg = await self._cfg_bounded(
-            "camera_vfov_deg", default=41.0, low=1.0, high=180.0
-        )
-        aim_gain = await self._cfg_bounded(
-            "aim_gain", default=0.3, low=0.05, high=1.0
-        )
-        aim_deadband = await self._cfg_bounded(
-            "aim_deadband_frac", default=0.04, low=0.0, high=0.3
-        )
-        invert_pitch = bool(await self._cfg("aim_invert_pitch", False))
-        invert_yaw = bool(await self._cfg("aim_invert_yaw", False))
-        # Empty string (the schema default) means "all cameras": the
-        # vision subscription wants None for that, not a literal "" filter
-        # that would match a camera named "".
-        designate_camera = self._resolve_designate_camera(
-            await self._cfg("designate_camera", "")
-        )
+        self._settings_reader = SettingsReader(ctx.config)
+        await self._settings_reader.carry_nested_limits()
+        settings = await self._settings_reader.read()
         aim_default = bool(await self._cfg("aim", False))
         self._aim_active = aim_default
         self._rate_mode = bool(await self._cfg("rate_mode", False))
@@ -144,51 +127,23 @@ class GimbalV2Plugin(GimbalControlMixin, GimbalToolsMixin):
 
         driver_config = {
             "target_system": target_system,
-            "target_component": target_component,
-            "limits": limits,
+            "target_component": _GIMBAL_COMPONENT_ID,
+            "limits": {},
             # The component the router transmits as, so the driver announces
             # primary control for the sender the gimbal will actually see.
             "src_component": ONBOARD_COMPUTER_COMP_ID,
         }
         self._session = await self._driver.open(candidates[0], driver_config)
-
-        # Resolve the nadir (straight-down) pitch from the driver's lower pitch
-        # limit so the nadir Skill points to the real axis bound, not a guess.
-        try:
-            self._nadir_pitch = float(
-                self._driver.capabilities(self._session).pitch_min_deg
-            )
-        except Exception:  # noqa: BLE001
-            self._nadir_pitch = -90.0
-
-        await ctx.mavlink.register_component(target_component, "gimbal")
+        await ctx.mavlink.register_component(_GIMBAL_COMPONENT_ID, "gimbal")
         # The gimbal's own attitude report drives the driver state and the
         # ``gimbal`` telemetry channel the Gimbal tab renders.
         await ctx.mavlink.subscribe(
             gimbal_attitude.ATTITUDE_STATUS_MSG, self._on_attitude_status
         )
-        # Take the clamp limits from the driver's capabilities so the
-        # controller model and the driver agree on the axis bounds.
-        caps = self._driver.capabilities(self._session)
-        self._controller = GimbalAimController(
-            AimConfig(
-                frame_width=frame_width,
-                frame_height=frame_height,
-                hfov_deg=hfov_deg,
-                vfov_deg=vfov_deg,
-                gain=aim_gain,
-                deadband_frac=aim_deadband,
-                invert_pitch=invert_pitch,
-                invert_yaw=invert_yaw,
-                pitch_min_deg=caps.pitch_min_deg,
-                pitch_max_deg=caps.pitch_max_deg,
-                yaw_min_deg=caps.yaw_min_deg,
-                yaw_max_deg=caps.yaw_max_deg,
-            )
-        )
-        await ctx.vision.subscribe_detections(
-            self._on_batch, camera_id=designate_camera
-        )
+        self._apply_settings(settings)
+        # Every camera, filtered to the aiming camera in ``_on_batch``, so a
+        # changed camera applies without a new subscription.
+        await ctx.vision.subscribe_detections(self._on_batch, camera_id=None)
 
         await ctx.events.publish(
             "sensor.gimbal.health",
@@ -241,42 +196,26 @@ class GimbalV2Plugin(GimbalControlMixin, GimbalToolsMixin):
         static = self._ctx.config.static(key, default)
         return await self._ctx.config.get(key, static)
 
-    async def _cfg_bounded(
-        self,
-        key: str,
-        *,
-        default: float,
-        low: float,
-        high: float | None,
-    ) -> float:
-        """A numeric config value validated against the range the extension's
-        config schema declares for it.
+    async def _refresh_settings(self) -> None:
+        """Read the operator's settings again and apply a change."""
+        reader = self._settings_reader
+        if reader is None:
+            return
+        settings = await reader.read()
+        if settings != self._settings:
+            self._apply_settings(settings)
 
-        A value that is not a finite number, or that falls outside
-        ``[low, high]``, is a config error: the documented default is used and
-        the substitution is logged. Silently clamping instead would leave the
-        aim model running on geometry the operator never chose.
-        """
-        raw = await self._cfg(key, default)
-        try:
-            value = float(raw)
-        except (TypeError, ValueError):
-            log.warning("gimbal config %s is not a number (%r); using %s", key, raw, default)
-            return default
-        if not math.isfinite(value):
-            log.warning("gimbal config %s is not finite (%r); using %s", key, raw, default)
-            return default
-        if value < low or (high is not None and value > high):
-            log.warning(
-                "gimbal config %s=%s is outside the declared range [%s, %s]; using %s",
-                key,
-                value,
-                low,
-                "inf" if high is None else high,
-                default,
-            )
-            return default
-        return value
+    def _apply_settings(self, settings: dict[str, Any]) -> None:
+        """Bound the driver, the aim model and the nadir Skill by one set of
+        settings, so they agree on where the gimbal may go."""
+        self._settings = settings
+        self._driver.set_limits(self._session, {key: settings[key] for key in LIMITS})
+        if self._controller is None:
+            self._controller = GimbalAimController(aim_config(settings))
+        else:
+            self._controller.configure(aim_config(settings))
+        self._nadir_pitch = settings["pitch_min_deg"]
+        self._aim_camera = self._resolve_designate_camera(settings[CAMERA_KEY])
 
     # -- detections (the aim safety gate) -----------------------------
 
@@ -288,6 +227,9 @@ class GimbalV2Plugin(GimbalControlMixin, GimbalToolsMixin):
             or self._driver is None
             or self._session is None
         ):
+            return
+
+        if self._aim_camera is not None and str(batch.camera_id) != self._aim_camera:
             return
 
         # Hand the batch to the shared safety gate. It adopts the engine's

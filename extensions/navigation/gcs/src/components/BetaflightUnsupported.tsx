@@ -21,11 +21,11 @@ export function BetaflightUnsupported({ ctx }: { ctx: PluginContext }): JSX.Elem
 }
 
 const card: CSSProperties = {
-  background: "var(--vn-surface, rgba(255,255,255,0.02))",
-  border: "1px solid var(--vn-border, rgba(255,255,255,0.08))",
+  background: "var(--bg-secondary, #101010)",
+  border: "1px solid var(--border-default, #222222)",
   borderRadius: "0.5rem",
   padding: "0.875rem 1rem",
-  color: "var(--vn-text-2, #b4b4b4)",
+  color: "var(--text-secondary, #B4B4B4)",
   display: "flex",
   flexDirection: "column",
   gap: "0.5rem",
@@ -34,11 +34,11 @@ const heading: CSSProperties = {
   fontSize: "0.8125rem",
   fontWeight: 600,
   margin: 0,
-  color: "var(--vn-text, #ededed)",
+  color: "var(--text-primary, #EDEDED)",
 };
 const list: CSSProperties = {
   fontSize: "0.8125rem",
-  color: "var(--vn-text-3, #94a3b8)",
+  color: "var(--text-secondary, #B4B4B4)",
   margin: 0,
   paddingLeft: "1.25rem",
 };

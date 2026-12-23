@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.7.0
+
+- The high and low gain setting works. It was sent as the command that asks
+  the pod for its palette (0x1A), so it changed nothing; it now uses the
+  pod's set-gain command (0x38).
+- Eleven thermal palettes instead of seven, by the vendor's names: Jungle,
+  Medical, Black hot and Glory hot are new. The cycle-palette Skill and the
+  `set_palette` tool no longer pick code 1, which the vendor reserves.
+- The connection has settings of its own: the link (UDP, TCP or serial), the
+  pod's address and port, the serial device and the aircraft's system id. A
+  change reconnects to the pod at once; it used to need a config file and a
+  restart.
+- The settings are in sections, with the zoom on a gauge that also marks the
+  pod's real zoom, the gimbal modes explained, and each palette shown in its
+  colours. Arming the laser asks first.
+- The pod state reports the zoom the pod answers with, and the palette and
+  gimbal mode it accepted. They stayed empty until a Skill was used.
+
 ## 0.6.5
 
 - The agent half reads and writes its live per-node config through

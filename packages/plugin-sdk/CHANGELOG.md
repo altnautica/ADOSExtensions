@@ -8,7 +8,9 @@ All notable changes to `@altnautica/plugin-sdk`.
   `PluginRecordListOptions` and `PluginRecordsApi` types are removed, with
   the `cloud.records` capability.
 - Settings sections: `gcs.contributes.settings[]` takes a description, icon,
-  folded state, presets and a drawing (nine built-in kinds and `diagram`).
+  folded state, presets and a drawing (nine built-in kinds and `diagram`),
+  the Agent page it is drawn under (`page`) and the kinds of node it applies
+  to (`profile`).
   `ui` gains `unit`, `options`, `unset`, `apply`, `enabled_if`,
   `disabled_reason`, `order_with` and `confirm`, the widgets `segmented`,
   `cards`, `angle` and `palette`, and conditions with `in`, `not`, `min`,

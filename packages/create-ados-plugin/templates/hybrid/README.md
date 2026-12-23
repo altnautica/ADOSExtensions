@@ -13,9 +13,11 @@ wired together through the manifest `contributes` model.
 - **A node-detail tab** (`contributes.tabs`, slot `node.detail.tab`,
   narrowed to the `drone` profile): the GCS half mounts this iframe to
   show the live read-back from the agent.
-- **Native declarative settings** (`contributes.parameters`): a `range`
-  slider (`rate_hz`), an `enum` dropdown (`greeting`), and a **model
-  picker** (`detector`, a `model` widget bound to `engine.detector`).
+- **Native declarative settings** (`contributes.settings` and
+  `contributes.parameters`): one section with a gauge drawn from the
+  `range` slider (`rate_hz`), a `segmented` choice (`greeting`), and a
+  **model picker** (`detector`, a `model` widget bound to
+  `engine.detector`).
   The GCS renders these from the manifest. You write no UI for them; the
   agent reads the same per-node keys.
 - **A model requirement** (`contributes.models`): the `coco-person`

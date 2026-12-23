@@ -93,11 +93,11 @@ export function ModeCard({ ctx, telemetry, freshness, engaged }: Props): JSX.Ele
 }
 
 const card: CSSProperties = {
-  background: "var(--vn-surface, rgba(255,255,255,0.02))",
-  border: "1px solid var(--vn-border, rgba(255,255,255,0.08))",
+  background: "var(--bg-secondary, #101010)",
+  border: "1px solid var(--border-default, #222222)",
   borderRadius: "0.5rem",
   padding: "0.875rem 1rem",
-  color: "var(--vn-text, #ededed)",
+  color: "var(--text-primary, #EDEDED)",
   display: "flex",
   flexDirection: "column",
   gap: "0.625rem",
@@ -111,20 +111,20 @@ const heading: CSSProperties = {
   fontSize: "0.8125rem",
   fontWeight: 600,
   margin: 0,
-  color: "var(--vn-text-2, #b4b4b4)",
+  color: "var(--text-secondary, #B4B4B4)",
 };
 const subhead: CSSProperties = {
   fontSize: "0.75rem",
   margin: 0,
-  color: "var(--vn-text-muted, #94a3b8)",
+  color: "var(--text-secondary, #B4B4B4)",
 };
 const disengaged: CSSProperties = {
   fontSize: "0.8125rem",
   margin: 0,
   padding: "0.5rem 0.75rem",
   borderRadius: "0.375rem",
-  border: "1px solid var(--vn-warn, #f59e0b)",
-  color: "var(--vn-text, #ededed)",
+  border: "1px solid var(--status-warning, #F59E0B)",
+  color: "var(--text-primary, #EDEDED)",
 };
 const list: CSSProperties = {
   listStyle: "none",
@@ -140,12 +140,12 @@ const list: CSSProperties = {
 const tile = (selected: boolean): CSSProperties => ({
   padding: "0.625rem 0.75rem",
   background: selected
-    ? "var(--vn-accent, #3a82ff)"
+    ? "var(--accent-primary, #3A82FF)"
     : "transparent",
-  color: "var(--vn-text, #ededed)",
+  color: "var(--text-primary, #EDEDED)",
   border: selected
-    ? "1px solid var(--vn-accent, #3a82ff)"
-    : "1px dashed var(--vn-border, rgba(255,255,255,0.12))",
+    ? "1px solid var(--accent-primary, #3A82FF)"
+    : "1px dashed var(--border-default, #222222)",
   borderRadius: "0.375rem",
   display: "flex",
   flexDirection: "column",
@@ -164,13 +164,13 @@ const currentBadge: CSSProperties = {
   fontWeight: 700,
   textTransform: "uppercase",
   letterSpacing: "0.05em",
-  color: "var(--vn-text, #ededed)",
+  color: "var(--text-primary, #EDEDED)",
 };
 const mutedText: CSSProperties = {
   fontSize: "0.7rem",
-  color: "var(--vn-text-muted, #94a3b8)",
+  color: "var(--text-secondary, #B4B4B4)",
 };
 const selectedText: CSSProperties = {
   fontSize: "0.7rem",
-  color: "var(--vn-text, #ededed)",
+  color: "var(--text-primary, #EDEDED)",
 };

@@ -45,7 +45,10 @@ function flatten(tree: Record<string, unknown>, prefix: string): string[] {
     typeof v === "string" ? [`${prefix}${k}`] : flatten(v as Record<string, unknown>, `${prefix}${k}.`),
   );
 }
-const EN_KEYS = new Set(flatten(en as Record<string, unknown>, "navigation."));
+// The manifest's words (`settings.*`) are the host's to show; the manifest lint checks them.
+const EN_KEYS = new Set(
+  flatten(en as Record<string, unknown>, "navigation.").filter((k) => !k.startsWith("navigation.settings.")),
+);
 
 function sourceText(dir: string): string {
   return readdirSync(dir)
@@ -490,7 +493,7 @@ describe("mode list", () => {
     const selected = screen.getByTestId("vn-mode-optical_flow");
     expect(selected.getAttribute("aria-current")).toBe("true");
     for (const el of Array.from(selected.querySelectorAll<HTMLElement>("*"))) {
-      if (el.style.color) expect(el.style.color).toContain("--vn-text,");
+      if (el.style.color) expect(el.style.color).toContain("--text-primary,");
     }
   });
 });

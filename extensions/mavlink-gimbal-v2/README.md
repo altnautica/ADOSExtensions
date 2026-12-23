@@ -67,7 +67,9 @@ the agent's MAVLink router handle.
 
 ## Configuration
 
-Edit axis limits, behaviour, and pre-arm rules under
-Settings -> Plugins -> Gimbal Controller. Schema lives at
-`config-schema.json` and is rendered automatically by the host's JSON
-Schema form.
+The manifest declares every setting and the GCS draws them under the
+**Gimbal** tab: the travel limits of each axis, how the gimbal aims at a
+picked target, the aiming camera's angles and picture size, and the
+vehicle's system id. `config-schema.json` is the same list for other
+clients. The agent half reads the settings once a second and applies a
+change to the next command; the system id is read when it starts.

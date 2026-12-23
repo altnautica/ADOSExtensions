@@ -14,12 +14,12 @@ interface Props {
 }
 
 const DOTS: Record<CompanionState, string> = {
-  active: "var(--vn-ok, #34d399)",
-  critical: "var(--vn-error, #ef4444)",
-  terminating: "var(--vn-error, #ef4444)",
-  inactive: "var(--vn-warn, #f59e0b)",
+  active: "var(--status-success, #22C55E)",
+  critical: "var(--status-error, #F25050)",
+  terminating: "var(--status-error, #F25050)",
+  inactive: "var(--status-warning, #F59E0B)",
 };
-const MUTED = "var(--vn-muted, #6b7280)";
+const MUTED = "var(--text-tertiary, #909090)";
 
 export function CompanionStatusPill({ t, state, freshness }: Props): JSX.Element {
   const known = freshness.kind === "live" && state !== undefined && state in DOTS;
@@ -47,9 +47,9 @@ const pillStyle: CSSProperties = {
   gap: "0.5rem",
   padding: "0.25rem 0.75rem",
   borderRadius: "9999px",
-  background: "var(--vn-surface-2, rgba(255,255,255,0.04))",
-  color: "var(--vn-text, #ededed)",
-  border: "1px solid var(--vn-border, rgba(255,255,255,0.08))",
+  background: "var(--bg-tertiary, #1B1B1B)",
+  color: "var(--text-primary, #EDEDED)",
+  border: "1px solid var(--border-default, #222222)",
   fontSize: "0.8125rem",
   fontWeight: 500,
 };

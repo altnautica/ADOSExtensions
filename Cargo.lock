@@ -70,6 +70,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ados-flat-config"
+version = "0.1.0"
+dependencies = [
+ "ados-sdk",
+ "rmpv",
+]
+
+[[package]]
 name = "ados-livemap"
 version = "1.0.0"
 dependencies = [
@@ -205,6 +213,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "serde_norway",
  "sha2 0.11.0",
  "thiserror 2.0.18",
  "tokio",
@@ -1158,7 +1167,7 @@ dependencies = [
 
 [[package]]
 name = "capture-link"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "ados-capture-contract",
  "ados-mapping-protocol",
@@ -1184,10 +1193,11 @@ dependencies = [
 
 [[package]]
 name = "capture-service"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "ados-capture-contract",
  "ados-config",
+ "ados-flat-config",
  "ados-mapping-pose",
  "ados-mapping-protocol",
  "ados-protocol",
@@ -3981,8 +3991,9 @@ checksum = "308d96db8debc727c3fd9744aac51751243420e46edf401010908da7f8d5e57c"
 
 [[package]]
 name = "navigation"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
+ "ados-flat-config",
  "ados-protocol",
  "ados-sdk",
  "async-trait",
@@ -3996,9 +4007,10 @@ dependencies = [
 
 [[package]]
 name = "navigation-lidar-slam"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "ados-capture-contract",
+ "ados-flat-config",
  "ados-livemap",
  "ados-livox",
  "ados-mapping-pose",
@@ -6035,7 +6047,7 @@ checksum = "03251193000f4bd3b042892be858ee50e8b3719f2b08e5833ac4353724632430"
 
 [[package]]
 name = "reconstruct-node"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "ados-capture-contract",
  "ados-livemap",
@@ -6088,7 +6100,7 @@ dependencies = [
 
 [[package]]
 name = "reconstruct-offload"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "ados-mapping-protocol",
  "ados-mapping-transport",

@@ -18,10 +18,10 @@ function bandClassFor(quality: number | null | undefined): string {
 }
 
 const BAND_FILL: Record<string, string> = {
-  low: "var(--vn-error, #ef4444)",
-  mid: "var(--vn-warn, #f59e0b)",
-  high: "var(--vn-ok, #34d399)",
-  unknown: "var(--vn-muted, #6b7280)",
+  low: "var(--status-error, #F25050)",
+  mid: "var(--status-warning, #F59E0B)",
+  high: "var(--status-success, #22C55E)",
+  unknown: "var(--text-tertiary, #909090)",
 };
 
 export function FlowHealthCard({ ctx, telemetry }: Props): JSX.Element {
@@ -73,25 +73,25 @@ export function FlowHealthCard({ ctx, telemetry }: Props): JSX.Element {
 }
 
 const card: CSSProperties = {
-  background: "var(--vn-surface, rgba(255,255,255,0.02))",
-  border: "1px solid var(--vn-border, rgba(255,255,255,0.08))",
+  background: "var(--bg-secondary, #101010)",
+  border: "1px solid var(--border-default, #222222)",
   borderRadius: "0.5rem",
   padding: "0.875rem 1rem",
   display: "flex",
   flexDirection: "column",
   gap: "0.625rem",
-  color: "var(--vn-text, #ededed)",
+  color: "var(--text-primary, #EDEDED)",
 };
 const heading: CSSProperties = {
   fontSize: "0.8125rem",
   fontWeight: 600,
-  color: "var(--vn-text-2, #b4b4b4)",
+  color: "var(--text-secondary, #B4B4B4)",
   margin: 0,
 };
 const barOuter: CSSProperties = {
   width: "100%",
   height: "0.5rem",
-  background: "var(--vn-surface-2, rgba(255,255,255,0.06))",
+  background: "var(--bg-tertiary, #1B1B1B)",
   borderRadius: "9999px",
   overflow: "hidden",
 };
@@ -107,8 +107,8 @@ const row: CSSProperties = {
 };
 const value: CSSProperties = {
   fontVariantNumeric: "tabular-nums",
-  color: "var(--vn-text, #ededed)",
+  color: "var(--text-primary, #EDEDED)",
 };
 const label: CSSProperties = {
-  color: "var(--vn-text-3, #94a3b8)",
+  color: "var(--text-secondary, #B4B4B4)",
 };

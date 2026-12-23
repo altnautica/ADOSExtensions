@@ -1,13 +1,15 @@
-//! The `external_nav` and `obstacle` config blocks.
+//! The `external_nav.*` and `obstacle.*` config keys.
 //!
 //! `external_nav` feeds the flight controller a pose from another
 //! plugin's shared pose topic (`ODOMETRY` plus EKF source-set switching);
 //! `obstacle` turns a shared planar scan into `OBSTACLE_DISTANCE`. Both
-//! mirror the matching `config-schema.json` objects, defaults included.
+//! mirror the matching `config-schema.json` keys, defaults included.
+
+use std::collections::BTreeMap;
 
 use rmpv::Value;
 
-use crate::config::{value_to_map, ConfigError};
+use crate::config::ConfigError;
 
 /// The shared pose topic the default config subscribes to.
 pub const DEFAULT_POSE_TOPIC: &str = "plugin.navigation.pose";
@@ -21,7 +23,8 @@ pub const MAX_SECTORS: u8 = 72;
 pub struct ExternalNavConfig {
     /// Shared topic carrying the pose descriptor.
     pub pose_topic: String,
-    /// EKF origin `[lat_deg, lon_deg, alt_m_amsl]`, sent as
+    /// EKF origin `[lat_deg, lon_deg, alt_m_amsl]` (`origin_lat_deg`,
+    /// `origin_lon_deg` and `origin_alt_m`), sent as
     /// `SET_GPS_GLOBAL_ORIGIN` when the flight controller has none, is
     /// disarmed, GPS is not primary, and `EK3_SRC{extnav_set}_POSXY` is 6
     /// (ExternalNav) ([`crate::origin`]). Required in
@@ -94,44 +97,50 @@ fn source_set(v: &Value, key: &str) -> Result<u8, ConfigError> {
     }
 }
 
-pub(crate) fn parse_external_nav(v: &Value) -> Result<ExternalNavConfig, ConfigError> {
-    let map = value_to_map(v);
-    let mut cfg = ExternalNavConfig::default();
-    if let Some(s) = map.get("pose_topic").and_then(Value::as_str) {
-        cfg.pose_topic = s.to_string();
-    }
-    match map.get("origin_lla") {
-        None | Some(Value::Nil) => {}
-        Some(Value::Array(a)) if a.len() == 3 => {
-            let mut out = [0.0; 3];
-            for (slot, item) in out.iter_mut().zip(a) {
-                *slot = as_f64(item).ok_or_else(|| {
-                    ConfigError("external_nav.origin_lla must hold three numbers".into())
-                })?;
-            }
-            if !(-90.0..=90.0).contains(&out[0]) || !(-180.0..=180.0).contains(&out[1]) {
+/// The take-off site from its three keys; `None` when none is set.
+fn parse_origin(map: &BTreeMap<String, Value>) -> Result<Option<[f64; 3]>, ConfigError> {
+    let [lat, lon, alt] = [
+        "external_nav.origin_lat_deg",
+        "external_nav.origin_lon_deg",
+        "external_nav.origin_alt_m",
+    ]
+    .map(|key| map.get(key).and_then(as_f64));
+    match (lat, lon, alt) {
+        (None, None, None) => Ok(None),
+        (Some(lat), Some(lon), Some(alt)) => {
+            if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
                 return Err(ConfigError(
-                    "external_nav.origin_lla latitude or longitude out of range".into(),
+                    "the take-off site's latitude or longitude is out of range".into(),
                 ));
             }
-            cfg.origin_lla = Some(out);
+            Ok(Some([lat, lon, alt]))
         }
-        Some(_) => {
-            return Err(ConfigError(
-                "external_nav.origin_lla must be [lat, lon, alt_m]".into(),
-            ))
-        }
+        _ => Err(ConfigError(
+            "the take-off site needs its latitude, longitude and altitude".into(),
+        )),
     }
-    if let Some(r) = map.get("rate_hz").and_then(as_f64) {
+}
+
+pub(crate) fn parse_external_nav(
+    map: &BTreeMap<String, Value>,
+) -> Result<ExternalNavConfig, ConfigError> {
+    let mut cfg = ExternalNavConfig {
+        origin_lla: parse_origin(map)?,
+        ..ExternalNavConfig::default()
+    };
+    if let Some(s) = map.get("external_nav.pose_topic").and_then(Value::as_str) {
+        cfg.pose_topic = s.to_string();
+    }
+    if let Some(r) = map.get("external_nav.rate_hz").and_then(as_f64) {
         cfg.rate_hz = r.clamp(1.0, 50.0) as f32;
     }
-    if let Some(v) = map.get("extnav_set") {
+    if let Some(v) = map.get("external_nav.extnav_set") {
         cfg.extnav_set = source_set(v, "extnav_set")?;
     }
-    if let Some(v) = map.get("fallback_set") {
+    if let Some(v) = map.get("external_nav.fallback_set") {
         cfg.fallback_set = source_set(v, "fallback_set")?;
     }
-    if let Some(b) = map.get("gps_primary").and_then(Value::as_bool) {
+    if let Some(b) = map.get("external_nav.gps_primary").and_then(Value::as_bool) {
         cfg.gps_primary = b;
     }
     if cfg.extnav_set == cfg.fallback_set {
@@ -142,52 +151,44 @@ pub(crate) fn parse_external_nav(v: &Value) -> Result<ExternalNavConfig, ConfigE
     Ok(cfg)
 }
 
-pub(crate) fn parse_obstacle(v: &Value) -> Result<ObstacleConfig, ConfigError> {
-    let map = value_to_map(v);
+pub(crate) fn parse_obstacle(map: &BTreeMap<String, Value>) -> ObstacleConfig {
     let mut cfg = ObstacleConfig::default();
-    if let Some(b) = map.get("enabled").and_then(Value::as_bool) {
+    if let Some(b) = map.get("obstacle.enabled").and_then(Value::as_bool) {
         cfg.enabled = b;
     }
-    if let Some(s) = map.get("scan_topic").and_then(Value::as_str) {
+    if let Some(s) = map.get("obstacle.scan_topic").and_then(Value::as_str) {
         cfg.scan_topic = s.to_string();
     }
-    if let Some(n) = map.get("sectors").and_then(Value::as_i64) {
+    if let Some(n) = map.get("obstacle.sectors").and_then(Value::as_i64) {
         cfg.sectors = n.clamp(1, i64::from(MAX_SECTORS)) as u8;
     }
-    if let Some(r) = map.get("rate_hz").and_then(as_f64) {
+    if let Some(r) = map.get("obstacle.rate_hz").and_then(as_f64) {
         cfg.rate_hz = r.clamp(1.0, 20.0) as f32;
     }
-    Ok(cfg)
+    cfg
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn map(pairs: &[(&str, Value)]) -> Value {
-        Value::Map(
-            pairs
-                .iter()
-                .map(|(k, v)| (Value::from(*k), v.clone()))
-                .collect(),
-        )
+    fn map(pairs: &[(&str, Value)]) -> BTreeMap<String, Value> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.clone()))
+            .collect()
     }
 
     #[test]
     fn external_nav_parses_origin_and_sets() {
         let v = map(&[
-            (
-                "origin_lla",
-                Value::Array(vec![
-                    Value::F64(52.07),
-                    Value::F64(-0.62),
-                    Value::from(110i64),
-                ]),
-            ),
-            ("extnav_set", Value::from(1i64)),
-            ("fallback_set", Value::from(3i64)),
-            ("gps_primary", Value::from(true)),
-            ("rate_hz", Value::F64(200.0)),
+            ("external_nav.origin_lat_deg", Value::F64(52.07)),
+            ("external_nav.origin_lon_deg", Value::F64(-0.62)),
+            ("external_nav.origin_alt_m", Value::from(110i64)),
+            ("external_nav.extnav_set", Value::from(1i64)),
+            ("external_nav.fallback_set", Value::from(3i64)),
+            ("external_nav.gps_primary", Value::from(true)),
+            ("external_nav.rate_hz", Value::F64(200.0)),
         ]);
         let cfg = parse_external_nav(&v).unwrap();
         assert_eq!(cfg.origin_lla, Some([52.07, -0.62, 110.0]));
@@ -199,29 +200,30 @@ mod tests {
 
     #[test]
     fn external_nav_rejects_bad_sets_and_origin() {
-        let same = map(&[
-            ("extnav_set", Value::from(2i64)),
-            ("fallback_set", Value::from(2i64)),
-        ]);
-        assert!(parse_external_nav(&same).is_err());
-        let out_of_range = map(&[("extnav_set", Value::from(4i64))]);
-        assert!(parse_external_nav(&out_of_range).is_err());
-        let short = map(&[("origin_lla", Value::Array(vec![Value::F64(1.0)]))]);
-        assert!(parse_external_nav(&short).is_err());
-        let bad_lat = map(&[(
-            "origin_lla",
-            Value::Array(vec![Value::F64(95.0), Value::F64(0.0), Value::F64(0.0)]),
-        )]);
-        assert!(parse_external_nav(&bad_lat).is_err());
+        for bad in [
+            map(&[
+                ("external_nav.extnav_set", Value::from(2i64)),
+                ("external_nav.fallback_set", Value::from(2i64)),
+            ]),
+            map(&[("external_nav.extnav_set", Value::from(4i64))]),
+            // A latitude alone is not a place.
+            map(&[("external_nav.origin_lat_deg", Value::F64(1.0))]),
+            map(&[
+                ("external_nav.origin_lat_deg", Value::F64(95.0)),
+                ("external_nav.origin_lon_deg", Value::F64(0.0)),
+                ("external_nav.origin_alt_m", Value::F64(0.0)),
+            ]),
+        ] {
+            assert!(parse_external_nav(&bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]
     fn obstacle_sectors_clamp_to_the_message_size() {
-        let v = map(&[
-            ("enabled", Value::from(true)),
-            ("sectors", Value::from(500i64)),
-        ]);
-        let cfg = parse_obstacle(&v).unwrap();
+        let cfg = parse_obstacle(&map(&[
+            ("obstacle.enabled", Value::from(true)),
+            ("obstacle.sectors", Value::from(500i64)),
+        ]));
         assert!(cfg.enabled);
         assert_eq!(cfg.sectors, MAX_SECTORS);
         assert_eq!(cfg.scan_topic, DEFAULT_SCAN_TOPIC);

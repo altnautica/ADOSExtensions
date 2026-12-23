@@ -221,9 +221,10 @@ describe("operator words", () => {
     const pal = q(h.root, "siyi-palette") as HTMLSelectElement;
     expect(pal.tagName).toBe("SELECT");
     expect(Array.from(pal.options).map((o) => o.textContent)).toEqual([
-      "White hot", "Sepia", "Ironbow", "Rainbow", "Night", "Aurora", "Red hot",
+      "White hot", "Sepia", "Ironbow", "Rainbow", "Night", "Aurora", "Red hot", "Jungle", "Medical",
+      "Black hot", "Glory hot",
     ]);
-    expect(Math.max(...Array.from(pal.options).map((o) => Number(o.value)))).toBe(7);
+    expect(Math.max(...Array.from(pal.options).map((o) => Number(o.value)))).toBe(11);
     expect(pal.value).toBe("3");
     const labels = Array.from(h.root.querySelectorAll("button")).map((b) => b.textContent);
     expect(labels).toContain("Recenter");

@@ -41,6 +41,19 @@ def test_command_frames_round_trip(command):
     _round_trip(command)
 
 
+def test_thermal_settings_use_the_vendor_command_ids():
+    # 0x1A only asks which palette is on; gain is set with 0x38.
+    assert C.set_thermal_gain(True) == (0x38, bytes([1]), True)
+    assert C.set_thermal_gain(False).data == bytes([0])
+    assert C.set_thermal_palette(11).cmd_id == 0x1B
+
+
+@pytest.mark.parametrize("code", [1, 12, -1])
+def test_a_palette_code_the_pod_does_not_have_is_refused(code):
+    with pytest.raises(ValueError):
+        C.set_thermal_palette(code)
+
+
 def test_set_gimbal_attitude_payload():
     cmd = C.set_gimbal_attitude(12.5, -7.0)
     yaw, pitch = struct.unpack("<hh", cmd.data)

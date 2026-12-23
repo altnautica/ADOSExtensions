@@ -5,31 +5,11 @@
   "description": "Settings of the Capture extension on this device.",
   "additionalProperties": false,
   "properties": {
-    "capture.enabled": {
+    "capture.auto_upload": {
       "type": "boolean",
-      "title": "Capture",
-      "description": "Run the capture service: record sessions and select pose-tagged keyframes on this device.",
+      "title": "Upload by itself",
+      "description": "Sends finished sessions to the compute node while idle or charging.",
       "default": false
-    },
-    "capture.capture_profile": {
-      "type": "string",
-      "title": "Capture profile",
-      "description": "The flight pattern the keyframe selection is tuned for.",
-      "enum": [
-        "orbit",
-        "lawnmower",
-        "freeform",
-        "inspection"
-      ],
-      "default": "freeform"
-    },
-    "capture.reconstruct_steps": {
-      "type": "integer",
-      "title": "Reconstruction detail",
-      "description": "Splat training steps for this drone's reconstructions: the ones submitted from the GCS and the ones the compute node runs on its own (the final bag, a session finalized after going silent, live cycles). Unset, the node uses its own default.",
-      "minimum": 1000,
-      "maximum": 200000,
-      "default": 30000
     },
     "capture.cameras": {
       "type": "array",
@@ -75,70 +55,67 @@
         "additionalProperties": false
       }
     },
-    "capture.memory_budget_mb": {
-      "type": [
-        "integer",
-        "null"
+    "capture.capture_profile": {
+      "type": "string",
+      "title": "Flight pattern",
+      "description": "What the choice of pictures is tuned for.",
+      "enum": [
+        "orbit",
+        "lawnmower",
+        "freeform",
+        "inspection"
       ],
-      "title": "Capture memory budget (MB)",
-      "description": "RAM the keyframe queue may hold. Unset: 80 % of the extension's memory cap on this device.",
-      "minimum": 16,
-      "default": null
+      "default": "freeform"
     },
-    "capture.pose_prior": {
-      "type": "object",
-      "title": "Pose uncertainty",
-      "description": "The pose prior each keyframe carries into the reconstruction. Set position_sigma_m outright for an RTK rig; otherwise it is the reported DOP times gnss_uere_m.",
-      "properties": {
-        "position_sigma_m": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "exclusiveMinimum": 0,
-          "default": null
-        },
-        "gnss_uere_m": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "default": 2.5
-        },
-        "orientation_sigma_rad": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "default": 0.02
-        }
-      },
-      "additionalProperties": false,
-      "default": {}
+    "capture.compute_node_addr": {
+      "type": "string",
+      "title": "Compute node",
+      "description": "An address and port, such as 192.168.1.20:8092."
     },
-    "capture.selection.min_translation_m": {
-      "type": "number",
-      "title": "Keyframe distance (m)",
-      "description": "Minimum travel between keyframes of one camera while no LiDAR scan gives the scene depth; with one, the distance is 0.08 x the median LiDAR range, 0.15 to 0.50 m.",
-      "minimum": 0,
-      "default": 0.5
+    "capture.enabled": {
+      "type": "boolean",
+      "title": "Capture service",
+      "description": "Off, nothing can be recorded.",
+      "default": false
     },
-    "capture.selection.min_rotation_rad": {
-      "type": "number",
-      "title": "Keyframe rotation (rad)",
-      "description": "Minimum rotation between keyframes of one camera (0.26 rad is about 15 degrees).",
-      "minimum": 0,
-      "default": 0.26
-    },
-    "capture.selection.max_interval_ms": {
+    "capture.exposure.exposure_us": {
       "type": "integer",
-      "title": "Keyframe interval (ms)",
-      "description": "A keyframe is taken at least this often while moving slowly.",
-      "minimum": 0,
-      "default": 2000
+      "title": "Exposure time",
+      "description": "Rounded so that lamps do not flicker.",
+      "minimum": 1,
+      "maximum": 100000
     },
-    "capture.selection.max_keyframes": {
-      "type": "integer",
-      "title": "Keyframe cap",
-      "description": "Session-wide cap on selected keyframes; 0 is unlimited.",
-      "minimum": 0,
-      "default": 0
+    "capture.exposure.gain": {
+      "type": "number",
+      "title": "Gain",
+      "minimum": 1,
+      "maximum": 16
+    },
+    "capture.exposure.locked": {
+      "type": "boolean",
+      "title": "Lock the exposure",
+      "description": "Keeps every picture equally bright, which helps the model.",
+      "default": false
+    },
+    "capture.exposure.mode": {
+      "type": "string",
+      "title": "Movement",
+      "description": "Faster movement needs shorter exposures.",
+      "enum": [
+        "walking",
+        "slow",
+        "short"
+      ],
+      "default": "walking"
+    },
+    "capture.image_encoding": {
+      "type": "string",
+      "title": "Picture files",
+      "enum": [
+        "raw",
+        "jpeg"
+      ],
+      "default": "raw"
     },
     "capture.intrinsics": {
       "type": "object",
@@ -192,123 +169,129 @@
         "additionalProperties": false
       }
     },
-    "capture.relay.enabled": {
-      "type": "boolean",
-      "title": "Relay the capture stream",
-      "description": "On a ground station, re-emit capture events received over the radio link onto the LAN for the compute node.",
-      "default": false
-    },
-    "capture.relay.compute_base_url": {
-      "type": [
-        "string",
-        "null"
-      ],
-      "title": "Compute node URL",
-      "description": "The compute node the relay re-posts to (http://host:8092). Empty discovers one on the LAN.",
-      "default": null
-    },
-    "capture.record_on_start": {
-      "type": "boolean",
-      "default": false,
-      "description": "Open a capture session as soon as the capture service starts."
-    },
-    "capture.image_encoding": {
-      "type": "string",
-      "enum": [
-        "raw",
-        "jpeg"
-      ],
-      "default": "raw",
-      "description": "Recorded image encoding: raw planes or JPEG q95."
-    },
     "capture.mains_hz": {
       "type": "integer",
+      "title": "Lamp flicker",
+      "description": "The mains frequency where you record.",
       "enum": [
         50,
         60
       ],
-      "default": 50,
-      "description": "Mains frequency the exposure rule avoids flicker for."
+      "default": 50
     },
-    "capture.exposure": {
-      "type": "object",
-      "default": {
-        "locked": false,
-        "mode": "walking"
-      },
-      "properties": {
-        "locked": {
-          "type": "boolean"
-        },
-        "exposure_us": {
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "gain": {
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "mode": {
-          "enum": [
-            "walking",
-            "slow",
-            "short",
-            null
-          ]
-        }
-      }
+    "capture.memory_budget_mb": {
+      "type": "integer",
+      "title": "Memory for waiting pictures",
+      "minimum": 16,
+      "maximum": 65536
     },
-    "capture.segment": {
-      "type": "object",
-      "default": {},
-      "additionalProperties": false,
-      "properties": {
-        "max_bytes": {
-          "type": "integer",
-          "default": 4294967296
-        },
-        "max_duration_s": {
-          "type": "integer",
-          "default": 600
-        }
-      }
+    "capture.pose_prior.gnss_uere_m": {
+      "type": "number",
+      "title": "GPS receiver error",
+      "description": "2 to 3 m for a common receiver, 0.02 m with RTK.",
+      "minimum": 0.001,
+      "maximum": 100,
+      "default": 2.5
     },
-    "capture.auto_upload": {
-      "type": "boolean",
-      "default": false,
-      "description": "Upload finished sessions to the paired compute node over the LAN when idle or charging."
+    "capture.pose_prior.orientation_sigma_rad": {
+      "type": "number",
+      "title": "Angle error",
+      "description": "How far off the reported direction may be.",
+      "minimum": 0.001,
+      "maximum": 3.14,
+      "default": 0.02
     },
-    "capture.rig_id": {
-      "type": [
-        "string",
-        "null"
-      ],
-      "default": null,
-      "description": "Rig whose calibration versions the calibration page lists."
+    "capture.pose_prior.position_sigma_m": {
+      "type": "number",
+      "title": "Position error",
+      "description": "About 0.02 m with RTK.",
+      "minimum": 0.001,
+      "maximum": 1000
     },
     "capture.pose_source": {
       "type": "string",
-      "title": "Pose source",
+      "title": "Position from",
+      "description": "Chosen when a session starts. Automatic takes Navigation while it is running.",
       "enum": [
         "auto",
         "fc_ekf",
         "navigation"
       ],
-      "default": "auto",
-      "description": "Where a session's pose comes from, chosen when the session starts. auto uses the Navigation extension's pose when it streamed one in the last 2 s, else the flight controller's EKF."
+      "default": "auto"
     },
-    "capture.compute_node_addr": {
-      "type": [
-        "string",
-        "null"
-      ],
-      "title": "Compute node address",
-      "description": "Pin a compute node as host:port for session uploads, keyframes and reconstruction submits. Empty discovers one on the LAN.",
-      "default": null
+    "capture.reconstruct_steps": {
+      "type": "integer",
+      "title": "Model detail",
+      "description": "Training steps. More is sharper and slower; 30,000 is common.",
+      "minimum": 1000,
+      "maximum": 200000
+    },
+    "capture.record_on_start": {
+      "type": "boolean",
+      "title": "Start recording by itself",
+      "description": "Opens a session as soon as the service runs.",
+      "default": false
+    },
+    "capture.relay.compute_base_url": {
+      "type": "string",
+      "title": "Compute node",
+      "description": "A web address, such as http://192.168.1.20:8092."
+    },
+    "capture.relay.enabled": {
+      "type": "boolean",
+      "title": "Relay",
+      "default": false
+    },
+    "capture.rig_id": {
+      "type": "string",
+      "title": "Rig id",
+      "description": "The rig whose calibrations are listed on this page."
+    },
+    "capture.segment.max_duration_s": {
+      "type": "integer",
+      "title": "Longest file",
+      "minimum": 1,
+      "maximum": 86400,
+      "default": 600
+    },
+    "capture.segment.max_mb": {
+      "type": "integer",
+      "title": "Largest file",
+      "description": "A session is split into files of at most this size.",
+      "minimum": 1,
+      "maximum": 1048576,
+      "default": 4096
+    },
+    "capture.selection.max_interval_ms": {
+      "type": "integer",
+      "title": "Longest wait",
+      "minimum": 0,
+      "maximum": 60000,
+      "default": 2000
+    },
+    "capture.selection.max_keyframes": {
+      "type": "integer",
+      "title": "Most pictures in a session",
+      "description": "0 is no limit.",
+      "minimum": 0,
+      "maximum": 1000000,
+      "default": 0
+    },
+    "capture.selection.min_rotation_rad": {
+      "type": "number",
+      "title": "Angle turned",
+      "description": "How far the camera turns before the next picture.",
+      "minimum": 0,
+      "maximum": 1.57,
+      "default": 0.26
+    },
+    "capture.selection.min_translation_m": {
+      "type": "number",
+      "title": "Distance moved",
+      "description": "With a LiDAR it follows the distance to the scene instead, 0.15 to 0.5 m.",
+      "minimum": 0,
+      "maximum": 10,
+      "default": 0.5
     }
   }
 }

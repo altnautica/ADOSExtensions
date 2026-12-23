@@ -44,11 +44,11 @@ export function ParamCard({ t, prefix, groups, testId, children }: Props): JSX.E
 }
 
 export const card: CSSProperties = {
-  background: "var(--vn-surface, rgba(255,255,255,0.02))",
-  border: "1px solid var(--vn-border, rgba(255,255,255,0.08))",
+  background: "var(--bg-secondary, #101010)",
+  border: "1px solid var(--border-default, #222222)",
   borderRadius: "0.5rem",
   padding: "0.875rem 1rem",
-  color: "var(--vn-text, #ededed)",
+  color: "var(--text-primary, #EDEDED)",
   display: "flex",
   flexDirection: "column",
   gap: "0.75rem",
@@ -57,19 +57,19 @@ const heading: CSSProperties = {
   fontSize: "0.8125rem",
   fontWeight: 600,
   margin: 0,
-  color: "var(--vn-text-2, #b4b4b4)",
+  color: "var(--text-secondary, #B4B4B4)",
 };
 export const subheading: CSSProperties = {
   fontSize: "0.75rem",
   fontWeight: 600,
   textTransform: "uppercase",
   letterSpacing: "0.05em",
-  color: "var(--vn-text-3, #94a3b8)",
+  color: "var(--text-secondary, #B4B4B4)",
   margin: "0 0 0.375rem 0",
 };
 const note: CSSProperties = {
   fontSize: "0.75rem",
-  color: "var(--vn-text-3, #94a3b8)",
+  color: "var(--text-secondary, #B4B4B4)",
   margin: 0,
 };
 const table: CSSProperties = {
@@ -80,10 +80,10 @@ const table: CSSProperties = {
   fontSize: "0.8125rem",
 };
 const paramName: CSSProperties = {
-  fontFamily: "var(--vn-mono, ui-monospace, SFMono-Regular, monospace)",
-  color: "var(--vn-text, #ededed)",
+  fontFamily: "ui-monospace, SFMono-Regular, monospace",
+  color: "var(--text-primary, #EDEDED)",
 };
 const paramDesc: CSSProperties = {
-  color: "var(--vn-text-3, #94a3b8)",
+  color: "var(--text-secondary, #B4B4B4)",
   margin: 0,
 };

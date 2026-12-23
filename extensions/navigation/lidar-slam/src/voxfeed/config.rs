@@ -1,18 +1,14 @@
-//! `navigation.voxmap`: whether the 3D voxel map runs and how.
+//! `navigation.voxmap.*`: whether the 3D voxel map runs and how.
 //!
-//! ```json
-//! { "enabled": null, "planar": false, "window": "default", "esdf_every": 1, "depth_max_range_m": 10.0 }
-//! ```
-//!
-//! `enabled` null (the default) runs the map when the rig's LiDAR is a 3D
+//! `enabled` `auto` (the default) runs the map when the rig's LiDAR is a 3D
 //! LiDAR, when a depth camera is configured, or when the LiDAR is planar and
-//! `planar` is true; `true` and `false` force it. Planar scans feed the map
-//! only with `planar` true: a planar LiDAR alone sees one tilted slice, which
-//! the pilot already reads directly.
+//! `planar` is true; `on` and `off` force it. Planar scans feed the map only
+//! with `planar` true: a planar LiDAR alone sees one tilted slice, which the
+//! pilot already reads directly.
 
 use std::collections::BTreeMap;
 
-use ados_mapping_pose::config::{typed, ConfigError};
+use ados_mapping_pose::config::{typed_group, ConfigError};
 use ados_voxmap::VoxMapConfig;
 use serde::Deserialize;
 use serde_json::Value;
@@ -28,12 +24,22 @@ pub enum VoxWindow {
     Fine,
 }
 
-/// The resolved `navigation.voxmap` key.
+/// Whether the map runs (`navigation.voxmap.enabled`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum VoxRun {
+    /// Decided by the sensors (see the module docs).
+    #[default]
+    Auto,
+    On,
+    Off,
+}
+
+/// The resolved `navigation.voxmap.*` keys.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct VoxmapSettings {
-    /// `None`: decided by the sensors (see the module docs).
-    pub enabled: Option<bool>,
+    pub enabled: VoxRun,
     /// Feed planar LiDAR scans into the map.
     pub planar: bool,
     pub window: VoxWindow,
@@ -46,7 +52,7 @@ pub struct VoxmapSettings {
 impl Default for VoxmapSettings {
     fn default() -> Self {
         Self {
-            enabled: None,
+            enabled: VoxRun::Auto,
             planar: false,
             window: VoxWindow::Default,
             esdf_every: 1,
@@ -82,8 +88,11 @@ impl VoxmapSettings {
 
     /// Whether the map runs with these sensors.
     pub fn active(&self, s: Sensors) -> bool {
-        self.enabled
-            .unwrap_or(s.lidar3d || s.depth || (s.planar && self.planar))
+        match self.enabled {
+            VoxRun::On => true,
+            VoxRun::Off => false,
+            VoxRun::Auto => s.lidar3d || s.depth || (s.planar && self.planar),
+        }
     }
 
     pub fn map_config(&self) -> VoxMapConfig {
@@ -98,12 +107,14 @@ impl VoxmapSettings {
     }
 }
 
-/// `key` as [`VoxmapSettings`], validated; defaults when absent.
+/// The keys under `root` as [`VoxmapSettings`], validated; defaults when
+/// absent.
 pub fn resolve(
     values: &BTreeMap<String, Value>,
-    key: &'static str,
+    root: &'static str,
 ) -> Result<VoxmapSettings, ConfigError> {
-    let s: VoxmapSettings = typed(values, key, VoxmapSettings::default())?;
-    s.validate().map_err(|reason| ConfigError { key, reason })?;
+    let s: VoxmapSettings = typed_group(values, root)?;
+    s.validate()
+        .map_err(|reason| ConfigError { key: root, reason })?;
     Ok(s)
 }

@@ -308,11 +308,64 @@ async def test_skill_zoom_step_and_palette_cycle():
     await plugin.apply_config_once()
     assert transport.zoom == 1.0
 
-    # Cycle palette advances the thermal palette and writes it back.
+    # Cycle palette advances the thermal palette and writes it back. Code 1 is
+    # reserved, so white hot is followed by code 2, and the last by the first.
     ctx.config.set("palette_cycle", True)
     await plugin.apply_config_once()
-    assert transport.palette == 1
-    assert await ctx.config.get("palette") == 1
+    assert transport.palette == 2
+    assert await ctx.config.get("palette") == 2
+    plugin._applied["palette"] = plugin._state_cfg["palette"] = 11
+    ctx.config.set("palette_cycle", True)
+    await plugin.apply_config_once()
+    assert transport.palette == 0
+    await plugin.on_stop(ctx)
+
+
+async def test_the_read_back_reports_what_the_settings_applied():
+    ctx = _Ctx()
+    plugin = SiyiPodPlugin(transport_factory=_zt30_factory)
+    await plugin.on_start(ctx)
+    transport = plugin._session._transport
+    ctx.config.set("palette", 8)
+    ctx.config.set("gimbal_mode", "lock")
+    ctx.config.set("thermal_gain", False)
+    ctx.config.set("zoom", 4.0)
+    await plugin.apply_config_once()
+    await plugin.poll_telemetry_once()
+    assert transport.high_gain is False
+    channel, state = ctx.telemetry.extended[-1]
+    assert channel == "siyi"
+    assert (state["palette"], state["gimbal_mode"], state["zoom"]) == (8, "lock", 4.0)
+    await plugin.on_stop(ctx)
+
+
+async def test_a_corrected_address_reaches_the_pod_without_a_restart(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(control, "_monotonic", lambda: now[0])
+    opened: list[dict] = []
+
+    def factory(link):
+        opened.append(link)
+        return MockTransport(model=HW_ZT30, answer_identity=link["host"] == "192.168.1.50")
+
+    ctx = _Ctx(with_video=True)
+    plugin = SiyiPodPlugin(transport_factory=factory, session_timeout_s=0.02)
+    await plugin.on_start(ctx)
+    plugin._control_task.cancel()
+    first = plugin._session._transport
+    assert plugin.pod.negotiated is False
+
+    ctx.config.set("host", "192.168.1.50")
+    now[0] += 1.0
+    await plugin.apply_config_once()
+    assert [link["host"] for link in opened] == ["192.168.144.25", "192.168.1.50"]
+    assert first.opened is False
+    assert plugin.pod.negotiated is True
+    assert ctx.video.sources[-1][0]["source"].startswith("rtsp://192.168.1.50:")
+    # Nothing changed since: the link stays as it is.
+    now[0] += 1.0
+    await plugin.apply_config_once()
+    assert len(opened) == 2
     await plugin.on_stop(ctx)
 
 

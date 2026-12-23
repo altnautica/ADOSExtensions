@@ -362,6 +362,7 @@ pub async fn supervise(ctx: PluginContext, cancel: Shutdown) {
         nav: NavigationTrack::new(),
         scans: ScanRaw::new(),
     };
+    crate::runtime::carry_nested(&ctx).await;
     let profile = match ctx.node.info().await {
         Ok(info) => info.profile,
         Err(e) => {

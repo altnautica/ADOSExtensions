@@ -1,15 +1,15 @@
 schema_version: 2
 id: com.altnautica.thermal-flir-lepton-usb
 name: "ADOS Thermal Camera FLIR Lepton USB UVC"
-version: "1.4.5"
+version: "1.5.0"
 description: "FLIR Lepton 3.5 radiometric thermal driver, palettes and spot-meter overlay for a PureThermal 2 USB UVC dongle. Capture requires a UVC backend supplied by the agent; without one the extension reports the camera as unavailable."
 description_long: |
   Driver and cockpit surfaces for a FLIR Lepton 3.5 on a PureThermal 2 USB UVC
   dongle. The driver discovers and opens the device, locks the radiometric
   linear resolution so Y16 counts convert to known temperatures, converts
-  counts to degrees Celsius, meters a centre-reticle spot plus the frame
+  counts to degrees Celsius, meters a spot the operator places plus the frame
   extrema, and colorizes the Y16 feed with a selectable palette. A control
-  loop applies palette and high/low gain from per-drone config and fires a
+  loop applies palette, spot point and high/low gain from per-drone config and fires a
   one-touch flat field correction. The video overlay draws the spot reading
   and palette over the video pane.
 
@@ -22,7 +22,7 @@ description_long: |
 features:
   - "Radiometric Y16 to degrees Celsius conversion with a locked linear resolution"
   - "Three colour palettes matched between the agent and the cockpit overlay"
-  - "Centre-reticle spot metering plus per-frame extrema"
+  - "Spot metering at a point you place, plus per-frame extrema"
   - "High / low gain (temperature sensitivity vs range)"
   - "One-touch flat field correction"
   - "Cockpit Skills to cycle the palette and run an FFC"
@@ -116,14 +116,108 @@ gcs:
         activation: { via: config, config_key: ffc }
         state: { via: event, topic: "camera.thermal.ffc" }
     # Native settings the agent reads live each control tick.
+    # The settings panel. The agent reads palette, gain and the spot point; the
+    # overlay reads the palette, colour range, highlight and alarm.
+    settings:
+      - id: picture
+        title: "settings.picture.title"
+        description: "settings.picture.description"
+        icon: palette
+        order: 10
+        visual:
+          kind: palette
+          bind: { palette: palette }
+      - id: highlight
+        title: "settings.highlight.title"
+        description: "settings.highlight.description"
+        icon: thermometer
+        order: 20
+        visual:
+          kind: band
+          bind: { lower: isotherm_lower_c, upper: isotherm_upper_c }
+      - id: spot
+        title: "settings.spot.title"
+        description: "settings.spot.description"
+        icon: crosshair
+        order: 30
+        visual:
+          kind: frame-point
+          bind: { x: spot_x, y: spot_y }
+      - id: alarm
+        title: "settings.alarm.title"
+        description: "settings.alarm.description"
+        icon: triangle-alert
+        order: 40
+      - id: sensor
+        title: "settings.sensor.title"
+        description: "settings.sensor.description"
+        icon: settings-2
+        order: 50
     parameters:
       - key: palette
         binding: plugin.config
         schema: { type: string, enum: ["ironbow", "rainbow", "grayscale"], default: "ironbow" }
-        ui: { widget: enum, label: "settings.palette", group: "settings.title", order: 10 }
+        ui:
+          widget: palette
+          label: "settings.palette"
+          group: picture
+          order: 10
+          options:
+            - { value: ironbow, label: "config.palette.ironbow", ramp: ironbow }
+            - { value: rainbow, label: "config.palette.rainbow", ramp: rainbow }
+            - { value: grayscale, label: "config.palette.grayscale", ramp: grayscale }
+      - key: range_mode
+        binding: plugin.config
+        schema: { type: string, enum: ["auto", "fixed"], default: "auto" }
+        ui:
+          widget: segmented
+          label: "settings.rangeMode"
+          help: "settings.rangeModeHelp"
+          group: picture
+          order: 11
+          options:
+            - { value: auto, label: "settings.rangeAuto" }
+            - { value: fixed, label: "settings.rangeFixed" }
+      - key: range_min_c
+        binding: plugin.config
+        schema: { type: number, minimum: -40, maximum: 400, step: 1, default: 0 }
+        ui: { widget: number, label: "settings.rangeMin", group: picture, order: 12, unit: degC, visible_if: { key: range_mode, equals: fixed }, order_with: { below: range_max_c } }
+      - key: range_max_c
+        binding: plugin.config
+        schema: { type: number, minimum: -40, maximum: 400, step: 1, default: 100 }
+        ui: { widget: number, label: "settings.rangeMax", group: picture, order: 13, unit: degC, visible_if: { key: range_mode, equals: fixed } }
+      - key: isotherm_enabled
+        binding: plugin.config
+        schema: { type: boolean, default: false }
+        ui: { widget: boolean, label: "settings.highlight", group: highlight, order: 20 }
+      - key: isotherm_lower_c
+        binding: plugin.config
+        schema: { type: number, minimum: -40, maximum: 400, step: 1, default: 30 }
+        ui: { widget: number, label: "settings.highlightLower", group: highlight, order: 21, unit: degC, enabled_if: { key: isotherm_enabled, equals: true }, disabled_reason: "settings.highlightOff", order_with: { below: isotherm_upper_c } }
+      - key: isotherm_upper_c
+        binding: plugin.config
+        schema: { type: number, minimum: -40, maximum: 400, step: 1, default: 60 }
+        ui: { widget: number, label: "settings.highlightUpper", group: highlight, order: 22, unit: degC, enabled_if: { key: isotherm_enabled, equals: true }, disabled_reason: "settings.highlightOff" }
+      # A point on the sensor's 160 by 120 grid.
+      - key: spot_x
+        binding: plugin.config
+        schema: { type: integer, minimum: 0, maximum: 159, default: 80 }
+        ui: { widget: range, label: "settings.spotX", group: spot, order: 30, unit: px }
+      - key: spot_y
+        binding: plugin.config
+        schema: { type: integer, minimum: 0, maximum: 119, default: 60 }
+        ui: { widget: range, label: "settings.spotY", group: spot, order: 31, unit: px }
+      - key: alarm_enabled
+        binding: plugin.config
+        schema: { type: boolean, default: false }
+        ui: { widget: boolean, label: "settings.alarm", group: alarm, order: 40 }
+      - key: alarm_threshold_c
+        binding: plugin.config
+        schema: { type: number, minimum: -40, maximum: 400, step: 1, default: 80 }
+        ui: { widget: number, label: "settings.alarmAt", group: alarm, order: 41, unit: degC, enabled_if: { key: alarm_enabled, equals: true }, disabled_reason: "settings.alarmOff" }
       - key: gain
         binding: plugin.config
         schema: { type: boolean, default: true }
-        ui: { widget: boolean, label: "settings.gain", help: "settings.gainHelp", group: "settings.title", order: 20 }
+        ui: { widget: boolean, label: "settings.gain", help: "settings.gainHelp", group: sensor, order: 50 }
   locales:
     - en

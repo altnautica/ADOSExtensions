@@ -1,7 +1,7 @@
 schema_version: 3
 id: com.altnautica.reconstruct
 name: "ADOS Reconstruct"
-version: "1.0.0"
+version: "1.1.0"
 description: "Reconstruct captured sessions on a LAN compute node, and offload perception for drones without an accelerator."
 description_long: |
   A workstation or compute node turns captured sessions into a Gaussian splat, point cloud, mesh, occupancy and indoor products (floorplan, rooms, aisles, a static tour), and serves them to Mission Control to view, measure and export. Sessions arrive from the Capture extension, resumably and checksum-verified.
@@ -81,40 +81,40 @@ agent:
   # workflow writes the real source, sha256 and size_bytes.
   payloads:
     - path: bin/aarch64-linux/reconstruct-offload
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.0.0/reconstruct-offload-aarch64-linux"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.1.0/reconstruct-offload-aarch64-linux"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: aarch64-linux
     - path: bin/x86_64-linux/reconstruct-offload
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.0.0/reconstruct-offload-x86_64-linux"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.1.0/reconstruct-offload-x86_64-linux"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: x86_64-linux
     - path: bin/aarch64-macos/reconstruct-offload
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.0.0/reconstruct-offload-aarch64-macos"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.1.0/reconstruct-offload-aarch64-macos"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: aarch64-macos
     - path: bin/aarch64-linux/reconstruct-node
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.0.0/reconstruct-node-aarch64-linux"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.1.0/reconstruct-node-aarch64-linux"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: aarch64-linux
       profiles: [workstation, compute]
     - path: bin/x86_64-linux/reconstruct-node
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.0.0/reconstruct-node-x86_64-linux"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.1.0/reconstruct-node-x86_64-linux"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: x86_64-linux
       profiles: [workstation, compute]
     - path: bin/aarch64-macos/reconstruct-node
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.0.0/reconstruct-node-aarch64-macos"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.1.0/reconstruct-node-aarch64-macos"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: aarch64-macos
       profiles: [workstation, compute]
     - path: bin/x86_64-windows/reconstruct-node.exe
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.0.0/reconstruct-node-x86_64-windows.exe"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.1.0/reconstruct-node-x86_64-windows.exe"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: x86_64-windows
@@ -122,7 +122,7 @@ agent:
     # The Rerun web viewer's wasm, served to the GCS half as a plugin asset.
     # Every profile serves the GCS module, so every profile fetches it.
     - path: gcs/assets/re_viewer_bg.wasm
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.0.0/re_viewer_bg.wasm"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.1.0/re_viewer_bg.wasm"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
   permissions:
@@ -194,6 +194,61 @@ gcs:
     node_surfaces:
       - { id: reconstruct, title: "Reconstruct", profile: [workstation, compute], group: status, order: 20 }
     agent_pages:
-      - { id: offload, title: "Perception offload", section: videoVision, after: vision, order: 10, profile: [drone] }
+      - { id: offload, title: "Perception offload", section: videoVision, after: vision, order: 10, profile: [drone, workstation, compute] }
+    # The settings of the Perception offload page, and of the serving side on
+    # the Reconstruct surface. Both services re-read them while running.
+    settings:
+      - id: offload
+        title: "settings.offload.title"
+        description: "settings.offload.description"
+        icon: server
+        order: 10
+        page: offload
+        profile: [drone]
+      - id: serving
+        title: "settings.serving.title"
+        description: "settings.serving.description"
+        icon: server
+        order: 20
+        page: offload
+        profile: [workstation, compute]
+    parameters:
+      - key: reconstruct.offload.enabled
+        binding: plugin.config
+        schema: { type: string, enum: [auto, "on", "off"], default: auto }
+        ui:
+          widget: segmented
+          label: "settings.offload.offloadEnabled.label"
+          help: "settings.offload.offloadEnabled.help"
+          group: offload
+          order: 1
+          options:
+            - { value: auto, label: "settings.offload.offloadEnabled.auto" }
+            - { value: "on", label: "settings.offload.offloadEnabled.on" }
+            - { value: "off", label: "settings.offload.offloadEnabled.off" }
+      - key: reconstruct.offload.compute_node_addr
+        binding: plugin.config
+        schema: { type: string }
+        ui: { widget: string, label: "settings.offload.offloadComputeNodeAddr.label", help: "settings.offload.offloadComputeNodeAddr.help", group: offload, order: 2, visible_if: { key: "reconstruct.offload.enabled", not: "off" }, unset: "settings.offload.offloadComputeNodeAddr.unset" }
+      - key: reconstruct.offload_camera
+        binding: plugin.config
+        schema: { type: string }
+        ui: { widget: camera, label: "settings.offload.offloadCamera.label", group: offload, order: 3, visible_if: { key: "reconstruct.offload.enabled", not: "off" }, unset: "settings.offload.offloadCamera.unset" }
+      - key: reconstruct.serving.enabled
+        binding: plugin.config
+        schema: { type: string, enum: [auto, "on", "off"], default: auto }
+        ui:
+          widget: segmented
+          label: "settings.serving.servingEnabled.label"
+          group: serving
+          order: 4
+          options:
+            - { value: auto, label: "settings.serving.servingEnabled.auto" }
+            - { value: "on", label: "settings.serving.servingEnabled.on" }
+            - { value: "off", label: "settings.serving.servingEnabled.off" }
+      - key: reconstruct.serving.detector_model
+        binding: plugin.config
+        schema: { type: string }
+        ui: { widget: string, label: "settings.serving.servingDetectorModel.label", help: "settings.serving.servingDetectorModel.help", group: serving, order: 5, visible_if: { key: "reconstruct.serving.enabled", not: "off" }, unset: "settings.serving.servingDetectorModel.unset" }
   locales:
     - en

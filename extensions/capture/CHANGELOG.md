@@ -2,7 +2,14 @@
 
 All notable changes to the Capture extension.
 
-## [Unreleased]
+## [1.1.0]
+
+### Changed
+
+- Every setting has a control on the Capture setup, Calibration or Relay page, among them the ones that could only be written over the API: when a picture is kept, the exposure a session starts with, uploads, file sizes and the relay.
+- The Capture setup page has a list of the cameras to record. Before, they could only be set over the API.
+- `capture.pose_prior`, `capture.exposure` and `capture.segment` are one flat key per value, which the agent checks against its range; the segment size is `capture.segment.max_mb` in megabytes. Values a device already holds are carried over the first time this version starts.
+- A camera stored without `enabled` counts as enabled in the readiness check too, as it does while recording.
 
 ### Removed
 

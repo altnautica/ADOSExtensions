@@ -117,19 +117,19 @@ export function LidarSlamCard({ ctx, map, mapFresh, lidar, lidarFresh, lidarSeen
 }
 
 const card: CSSProperties = {
-  background: "var(--vn-surface, rgba(255,255,255,0.02))",
-  border: "1px solid var(--vn-border, rgba(255,255,255,0.08))",
+  background: "var(--bg-secondary, #101010)",
+  border: "1px solid var(--border-default, #222222)",
   borderRadius: "0.5rem",
   padding: "0.875rem 1rem",
   display: "flex",
   flexDirection: "column",
   gap: "0.5rem",
-  color: "var(--vn-text, #ededed)",
+  color: "var(--text-primary, #EDEDED)",
 };
 const heading: CSSProperties = {
   fontSize: "0.8125rem",
   fontWeight: 600,
-  color: "var(--vn-text-2, #b4b4b4)",
+  color: "var(--text-secondary, #B4B4B4)",
   margin: 0,
 };
 const row: CSSProperties = {
@@ -138,8 +138,8 @@ const row: CSSProperties = {
   alignItems: "baseline",
   fontSize: "0.8125rem",
 };
-const label: CSSProperties = { color: "var(--vn-text-3, #94a3b8)" };
+const label: CSSProperties = { color: "var(--text-secondary, #B4B4B4)" };
 const value: CSSProperties = {
   fontVariantNumeric: "tabular-nums",
-  color: "var(--vn-text, #ededed)",
+  color: "var(--text-primary, #EDEDED)",
 };

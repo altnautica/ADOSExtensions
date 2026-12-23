@@ -1,7 +1,7 @@
 schema_version: 3
 id: com.altnautica.mavlink-gimbal-v2
 name: "ADOS MAVLink Gimbal v2 Controller"
-version: "1.5.5"
+version: "1.6.0"
 description: "MAVLink Gimbal v2 control: manual sliders, ROI lock-on-target, and an 'Aim at this target' action that keeps the gimbal on a vision-locked detection."
 description_long: |
   Drives a MAVLink gimbal-manager (component 154). Beyond manual pitch/yaw
@@ -174,15 +174,113 @@ gcs:
         default_binding: { key: "shift+g" }
         activation: { via: config, config_key: rate_mode }
         state: { via: event, topic: "sensor.gimbal.rate_mode" }
-    # The camera whose detections the aim servo follows. A registry picker: the
-    # operator pins a camera or leaves it on auto (the first detect camera).
+    # The settings panel. The agent re-reads every key once a second, except
+    # the vehicle's system id, which it reads when it starts.
+    settings:
+      - id: limits
+        title: "settings.limits.title"
+        description: "settings.limits.description"
+        icon: move-3d
+        order: 10
+        visual:
+          kind: travel-limits
+          bind:
+            pitch_min: pitch_min_deg
+            pitch_max: pitch_max_deg
+            yaw_min: yaw_min_deg
+            yaw_max: yaw_max_deg
+            roll_min: roll_min_deg
+            roll_max: roll_max_deg
+      - id: aim
+        title: "settings.aim.title"
+        description: "settings.aim.description"
+        icon: crosshair
+        order: 20
+        visual:
+          kind: frame-point
+          bind: { zone: aim_deadband_frac }
+      - id: camera
+        title: "settings.camera.title"
+        description: "settings.camera.description"
+        icon: camera
+        order: 30
+        visual:
+          kind: camera-cone
+          bind: { fov: camera_hfov_deg }
+      - id: connection
+        title: "settings.connection.title"
+        icon: signal
+        order: 40
+        collapsed: true
     parameters:
+      - key: pitch_min_deg
+        binding: plugin.config
+        schema: { type: number, minimum: -180, maximum: 0, step: 1, default: -90 }
+        ui: { widget: number, label: "settings.pitchMin", help: "settings.pitchMinHelp", group: limits, order: 10, unit: deg, order_with: { below: pitch_max_deg } }
+      - key: pitch_max_deg
+        binding: plugin.config
+        schema: { type: number, minimum: 0, maximum: 180, step: 1, default: 30 }
+        ui: { widget: number, label: "settings.pitchMax", group: limits, order: 11, unit: deg }
+      - key: yaw_min_deg
+        binding: plugin.config
+        schema: { type: number, minimum: -360, maximum: 0, step: 1, default: -180 }
+        ui: { widget: number, label: "settings.yawMin", group: limits, order: 12, unit: deg, order_with: { below: yaw_max_deg } }
+      - key: yaw_max_deg
+        binding: plugin.config
+        schema: { type: number, minimum: 0, maximum: 360, step: 1, default: 180 }
+        ui: { widget: number, label: "settings.yawMax", group: limits, order: 13, unit: deg }
+      - key: roll_min_deg
+        binding: plugin.config
+        schema: { type: number, minimum: -90, maximum: 0, step: 1, default: -45 }
+        ui: { widget: number, label: "settings.rollMin", group: limits, order: 14, unit: deg, order_with: { below: roll_max_deg } }
+      - key: roll_max_deg
+        binding: plugin.config
+        schema: { type: number, minimum: 0, maximum: 90, step: 1, default: 45 }
+        ui: { widget: number, label: "settings.rollMax", group: limits, order: 15, unit: deg }
+      - key: aim_deadband_frac
+        binding: plugin.config
+        schema: { type: number, minimum: 0, maximum: 0.3, step: 0.01, default: 0.04 }
+        ui: { widget: range, label: "settings.deadband", help: "settings.deadbandHelp", group: aim, order: 20 }
+      - key: aim_gain
+        binding: plugin.config
+        schema: { type: number, minimum: 0.05, maximum: 1, step: 0.05, default: 0.3 }
+        ui: { widget: range, label: "settings.aimGain", help: "settings.aimGainHelp", group: aim, order: 21 }
+      - key: aim_invert_pitch
+        binding: plugin.config
+        schema: { type: boolean, default: false }
+        ui: { widget: boolean, label: "settings.invertPitch", help: "settings.invertPitchHelp", group: aim, order: 22 }
+      - key: aim_invert_yaw
+        binding: plugin.config
+        schema: { type: boolean, default: false }
+        ui: { widget: boolean, label: "settings.invertYaw", help: "settings.invertYawHelp", group: aim, order: 23 }
+      # The camera whose detections the aim servo follows. A registry picker:
+      # the operator pins a camera or leaves it on auto (every camera).
       - key: designate_camera
         control: camera-selector
         binding: agent.config
-        label: "Camera"
+        label: "settings.camera"
         purpose: detect
         default: "auto"
-        ui: { group: "settings.title", order: 10 }
+        ui: { group: camera, order: 30 }
+      - key: camera_hfov_deg
+        binding: plugin.config
+        schema: { type: number, minimum: 1, maximum: 180, step: 1, default: 66 }
+        ui: { widget: number, label: "settings.hfov", group: camera, order: 31, unit: deg }
+      - key: camera_vfov_deg
+        binding: plugin.config
+        schema: { type: number, minimum: 1, maximum: 180, step: 1, default: 41 }
+        ui: { widget: number, label: "settings.vfov", group: camera, order: 32, unit: deg }
+      - key: camera_frame_width
+        binding: plugin.config
+        schema: { type: integer, minimum: 1, maximum: 16384, default: 1280 }
+        ui: { widget: number, label: "settings.frameWidth", help: "settings.frameHelp", group: camera, order: 33, unit: px }
+      - key: camera_frame_height
+        binding: plugin.config
+        schema: { type: integer, minimum: 1, maximum: 16384, default: 720 }
+        ui: { widget: number, label: "settings.frameHeight", group: camera, order: 34, unit: px }
+      - key: target_system
+        binding: plugin.config
+        schema: { type: integer, minimum: 1, maximum: 255, default: 1 }
+        ui: { widget: number, label: "settings.targetSystem", help: "settings.targetSystemHelp", group: connection, order: 40 }
   locales:
     - en

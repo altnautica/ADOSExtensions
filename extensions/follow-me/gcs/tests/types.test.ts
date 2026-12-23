@@ -9,7 +9,6 @@ import {
   modeSummary,
   normalizeFollowState,
 } from "../src/types";
-import { normalizeConfig } from "../src/config";
 import enLocale from "../../locales/en.json";
 
 describe("normalizeFollowState", () => {
@@ -309,43 +308,6 @@ describe("hold reasons", () => {
     expect(isStaleHold("fc-disarmed")).toBe(false);
     expect(isStaleHold("inactive")).toBe(false);
     expect(isStaleHold(null)).toBe(false);
-  });
-});
-
-describe("normalizeConfig", () => {
-  it("fills defaults for missing keys", () => {
-    const c = normalizeConfig({ follow_distance_m: 12 });
-    expect(c.follow_distance_m).toBe(12);
-    expect(c.follow_height_m).toBe(4);
-    expect(c.gimbal_point).toBe(true);
-    expect(c.designate_camera).toBe("auto");
-    expect(c.reacquire_mode).toBe("smart");
-    expect(c.max_speed_mps).toBe(6);
-  });
-
-  it("reads an unknown re-acquire mode as strict", () => {
-    expect(normalizeConfig({ reacquire_mode: "x" }).reacquire_mode).toBe("strict");
-    expect(normalizeConfig({ reacquire_mode: "smart" }).reacquire_mode).toBe("smart");
-  });
-
-  it("coerces a numeric string", () => {
-    expect(normalizeConfig({ follow_distance_m: "12" }).follow_distance_m).toBe(12);
-  });
-
-  it("reads the recovery settings and has no re-acquire window", () => {
-    const d = normalizeConfig({});
-    expect(d.uncertain_mode).toBe("follow");
-    expect(d.predictive_search).toBe(true);
-    expect([d.search_budget_s, d.search_radius_m, d.search_speed_mps]).toEqual([25, 12, 2]);
-    expect("reacquire_window_s" in d).toBe(false);
-    const c = normalizeConfig({
-      uncertain_mode: "bogus",
-      predictive_search: false,
-      search_budget_s: "40",
-    });
-    expect(c.uncertain_mode).toBe("hold");
-    expect(c.predictive_search).toBe(false);
-    expect(c.search_budget_s).toBe(40);
   });
 });
 

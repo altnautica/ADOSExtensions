@@ -57,19 +57,35 @@ fn no_keys_is_the_disabled_default() {
 
 #[test]
 fn configured_exposure_is_quantised_and_capped() {
-    let v = values(&[(
-        KEY_EXPOSURE,
-        json!({"locked": true, "exposure_us": 9000, "mode": "slow"}),
-    )]);
-    let c = CaptureRuntimeConfig::from_values("d", &v).unwrap();
-    assert_eq!(c.exposure.exposure_us, Some(10_000));
-    assert!(c.exposure.locked && !c.exposure.applied);
-    let v = values(&[(
-        KEY_EXPOSURE,
-        json!({"locked": false, "exposure_us": 9000, "mode": "walking"}),
-    )]);
-    let c = CaptureRuntimeConfig::from_values("d", &v).unwrap();
-    assert!(c.exposure.exposure_us.unwrap() <= 4_000);
+    let load = |locked: bool, mode: &str| {
+        let v = values(&[
+            ("capture.exposure.locked", json!(locked)),
+            ("capture.exposure.exposure_us", json!(9000)),
+            ("capture.exposure.mode", json!(mode)),
+        ]);
+        CaptureRuntimeConfig::from_values("d", &v).unwrap().exposure
+    };
+    let slow = load(true, "slow");
+    assert_eq!(slow.exposure_us, Some(10_000));
+    assert!(slow.locked && !slow.applied);
+    assert!(load(false, "walking").exposure_us.unwrap() <= 4_000);
+}
+
+#[test]
+fn an_older_segment_size_in_bytes_is_carried_as_megabytes() {
+    let mut v = ados_flat_config::Values::from([
+        ("capture.segment.max_bytes".to_string(), (2u64 << 30).into()),
+        ("capture.segment.max_duration_s".to_string(), 60.into()),
+        ("capture.exposure.applied".to_string(), false.into()),
+    ]);
+    rename_carried(&mut v);
+    assert_eq!(
+        v,
+        ados_flat_config::Values::from([
+            ("capture.segment.max_mb".to_string(), 2048.into()),
+            ("capture.segment.max_duration_s".to_string(), 60.into()),
+        ])
+    );
 }
 
 #[test]
@@ -80,7 +96,7 @@ fn full_key_set_loads() {
         (KEY_RECORD_ON_START, json!(true)),
         (KEY_IMAGE_ENCODING, json!("jpeg")),
         (KEY_MAINS_HZ, json!(60)),
-        (KEY_SEGMENT, json!({"max_duration_s": 60})),
+        ("capture.segment.max_duration_s", json!(60)),
         (
             KEY_CAMERAS,
             json!([
@@ -97,7 +113,7 @@ fn full_key_set_loads() {
             KEY_INTRINSICS,
             json!({"front": {"fx": 900.0, "fy": 900.0, "cx": 640.0, "cy": 360.0}}),
         ),
-        (KEY_POSE_PRIOR, json!({"position_sigma_m": 0.05})),
+        ("capture.pose_prior.position_sigma_m", json!(0.05)),
     ]);
     let c = CaptureRuntimeConfig::from_values("", &v).unwrap();
     assert!(c.enabled);

@@ -30,7 +30,12 @@ import logging
 import math
 from typing import Any, Callable
 
-from altnautica_siyi_pod.control import LASER_DISARMED_REASON, _NONCE_KEYS, ControlMixin
+from altnautica_siyi_pod.control import (
+    LASER_DISARMED_REASON,
+    LINK_DEFAULTS,
+    _NONCE_KEYS,
+    ControlMixin,
+)
 from altnautica_siyi_pod.mavlink_bridge import (
     COMP_CAMERA,
     COMP_GIMBAL,
@@ -42,8 +47,6 @@ from altnautica_siyi_pod.session import SiyiSession
 from altnautica_siyi_pod.state import PodState
 from altnautica_siyi_pod.tools import ToolsMixin
 from altnautica_siyi_pod.transport import (
-    DEFAULT_HOST,
-    DEFAULT_PORT,
     TcpTransport,
     UartTransport,
     UdpTransport,
@@ -124,7 +127,10 @@ class SiyiPodPlugin(ControlMixin, VideoMixin, ToolsMixin):
         self._assignment: dict[str, str] = {}
         # The last geolocated laser target, returned by the geolocate tool.
         self._last_laser_target: dict[str, Any] | None = None
-        self._host = DEFAULT_HOST
+        # The connection settings the link was opened with, and when they were
+        # last read.
+        self._link: dict[str, Any] = dict(LINK_DEFAULTS)
+        self._link_read_at = 0.0
         # The declarative state keys, cached and re-read in full at 1 Hz by the
         # control loop (``ControlMixin._config_for_tick``).
         self._state_cfg: dict[str, Any] | None = None
@@ -136,36 +142,7 @@ class SiyiPodPlugin(ControlMixin, VideoMixin, ToolsMixin):
     # -- lifecycle --------------------------------------------------------
     async def on_start(self, ctx: Any) -> None:
         self._ctx = ctx
-        system_id = int(await self._cfg("system_id", 1))
-        self._host = str(await self._cfg("host", DEFAULT_HOST))
-
-        transport = self._build_transport(
-            {
-                "transport": str(await self._cfg("transport", "udp")),
-                "host": self._host,
-                "port": int(await self._cfg("port", DEFAULT_PORT)),
-                "serial_port": str(await self._cfg("serial_port", "/dev/ttyUSB0")),
-            }
-        )
-        if self._session_timeout_s is not None:
-            self._session = SiyiSession(
-                transport, timeout_s=self._session_timeout_s, retries=0
-            )
-        else:
-            self._session = SiyiSession(transport)
-        # A reopened link may front a power-cycled or swapped pod: re-identify
-        # it before commanding it again.
-        self._session.add_reconnect_listener(self._on_link_restored)
-        # Never raises on an absent pod; the session keeps reopening the link.
-        await self._session.start()
-
-        self._pod = SiyiPod(self._session)
-        # Never hard-raise if the pod is unreachable at boot: negotiate resolves
-        # the fallback profile and the control loop re-negotiates until the pod
-        # answers (the gimbal, telemetry, and video come up once it appears).
-        profile = await self._pod.negotiate()
-
-        self._bridge = SiyiMavlinkBridge(ctx, system_id=system_id)
+        await self._open_link(await self._read_link())
 
         # Register the pod's MAVLink components so the standard gimbal/camera
         # surfaces light up (interop bonus; the plugin's own GCS half is the
@@ -179,20 +156,45 @@ class SiyiPodPlugin(ControlMixin, VideoMixin, ToolsMixin):
             ctx.mavlink.subscribe("GLOBAL_POSITION_INT", self._on_global_position)
         )
 
-        # Advertise the pod's stream legs and publish the read-back, but only
-        # once it has identified itself; otherwise publish the unidentified
-        # state and let the control loop keep retrying the negotiation.
-        if self._pod.negotiated:
-            await self._post_negotiation_setup()
-        else:
-            self._refresh_state()
-            await self._publish_state()
+        await self._announce_pod()
 
         self._register_tools(ctx)
 
         self._control_task = asyncio.create_task(self._control_loop())
         self._telemetry_task = asyncio.create_task(self._telemetry_loop())
-        log.info("siyi pod started: model=%s", profile.model)
+        assert self._pod is not None
+        log.info("siyi pod started: model=%s", self._pod.profile.model)
+
+    async def _open_link(self, link: dict[str, Any]) -> None:
+        """Open the pod's link with ``link`` and ask the pod who it is.
+
+        Never raises on an absent pod: the session keeps reopening the link,
+        and the control loop keeps asking until the pod answers."""
+        self._link = link
+        transport = self._build_transport(link)
+        if self._session_timeout_s is not None:
+            self._session = SiyiSession(
+                transport, timeout_s=self._session_timeout_s, retries=0
+            )
+        else:
+            self._session = SiyiSession(transport)
+        # A reopened link may front a power-cycled or swapped pod: re-identify
+        # it before commanding it again.
+        self._session.add_reconnect_listener(self._on_link_restored)
+        await self._session.start()
+        self._pod = SiyiPod(self._session)
+        await self._pod.negotiate()
+        self._bridge = SiyiMavlinkBridge(self._ctx, system_id=link["system_id"])
+
+    async def _announce_pod(self) -> None:
+        """Advertise the pod's stream legs and publish the read-back, but only
+        once it has identified itself; otherwise publish the unidentified state
+        and leave the retry to the control loop."""
+        if self._pod is not None and self._pod.negotiated:
+            await self._post_negotiation_setup()
+        else:
+            self._refresh_state()
+            await self._publish_state()
 
     async def _post_negotiation_setup(self) -> None:
         """Advertise the identified pod's stream legs and refresh the read-back.
@@ -205,7 +207,7 @@ class SiyiPodPlugin(ControlMixin, VideoMixin, ToolsMixin):
         (re)negotiation lands the model.
         """
         self._assignment = self._stream_sources()
-        await self._configure_video(self._host)
+        await self._configure_video(self._link["host"])
         # Seed the one-shot nonce baseline from what is already stored, so a
         # nonce left in config by an earlier session does not re-fire a photo
         # or the rangefinder the moment the pod comes online.
@@ -364,8 +366,10 @@ class SiyiPodPlugin(ControlMixin, VideoMixin, ToolsMixin):
                 await self._bridge.send_attitude(
                     att.yaw_deg, att.pitch_deg, att.roll_deg
                 )
+            if pod.profile.supports("zoom"):
+                self._state.zoom = await pod.read_zoom()
         except Exception:  # noqa: BLE001
-            log.debug("siyi attitude read failed", exc_info=True)
+            log.debug("siyi read-back failed", exc_info=True)
         self._state.frames_received = session.frames_received
         # Link health is what this tick actually observed. Reporting it as up
         # regardless of whether the pod answered would make the GCS show a

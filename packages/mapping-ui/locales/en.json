@@ -65,9 +65,7 @@
     "noSplat": "This job produced no splat."
   },
   "config": {
-    "applied": "Saved",
     "applyFailed": "Could not save the change",
-    "notSet": "not set",
-    "notReported": "not reported"
+    "notReported": "Not reported"
   }
 }

@@ -65,10 +65,10 @@ const panel: CSSProperties = {
   flexDirection: "column",
   gap: "0.5rem",
   padding: "0.5rem",
-  background: "var(--vn-bg, #0a0a0a)",
-  color: "var(--vn-text, #ededed)",
+  background: "var(--hud-glass, rgba(0, 0, 0, 0.58))",
+  color: "var(--hud-ink, #EDEDED)",
   minHeight: "100%",
   boxSizing: "border-box",
 };
 const modeLine: CSSProperties = { margin: 0, fontSize: "0.875rem", fontWeight: 600 };
-const quiet: CSSProperties = { margin: 0, fontSize: "0.8125rem", color: "var(--vn-text-3, #94a3b8)" };
+const quiet: CSSProperties = { margin: 0, fontSize: "0.8125rem", color: "var(--hud-ink-2, #B4B4B4)" };

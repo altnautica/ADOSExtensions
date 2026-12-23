@@ -31,11 +31,11 @@ CMD_SET_GIMBAL_ATTITUDE = 0x0E
 CMD_ABSOLUTE_ZOOM = 0x0F
 CMD_LASER_RANGE = 0x15
 CMD_CURRENT_ZOOM = 0x18
-CMD_THERMAL_GAIN = 0x1A  # gain high / low (thermal models)
 CMD_THERMAL_PALETTE = 0x1B  # palette select (thermal models)
 CMD_ENCODING_INFO = 0x20
 CMD_SET_ENCODING = 0x21
 CMD_DATA_STREAM = 0x25
+CMD_THERMAL_GAIN = 0x38  # gain high / low (thermal models)
 
 # Function-feedback (0x0C) sub-function codes.
 FUNC_TAKE_PHOTO = 0x00
@@ -145,22 +145,23 @@ def record_toggle() -> Command:
 
 
 # --- thermal (thermal models only; gated by the capability profile) ---------
-# Palette codes the pod accepts, 0 .. THERMAL_PALETTE_COUNT - 1.
-THERMAL_PALETTE_COUNT = 8
+# Palette codes in the vendor's SDK list, 0 White_Hot to 11 Glory_Hot. Code 1
+# is reserved.
+THERMAL_PALETTE_CODES = (0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
 
 
 def set_thermal_palette(palette_code: int) -> Command:
     """Select a thermal colour palette by code.
 
-    The code is range-checked rather than masked into a byte: masking turns an
-    out-of-range value into a different but structurally valid command that the
-    pod executes, so a bad write silently selects the wrong palette instead of
+    The code is checked rather than masked into a byte: masking turns an
+    unknown value into a different but structurally valid command that the pod
+    executes, so a bad write silently selects the wrong palette instead of
     being refused.
     """
     code = int(palette_code)
-    if not 0 <= code < THERMAL_PALETTE_COUNT:
+    if code not in THERMAL_PALETTE_CODES:
         raise ValueError(
-            f"thermal palette code must be 0..{THERMAL_PALETTE_COUNT - 1}, "
+            f"thermal palette code must be one of {THERMAL_PALETTE_CODES}, "
             f"got {palette_code!r}"
         )
     return Command(CMD_THERMAL_PALETTE, bytes([code]))

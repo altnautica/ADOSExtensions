@@ -1,15 +1,11 @@
 /**
- * Follow-Me node-detail tab: Specs + live metrics (the custom viz).
+ * Follow-Me node-detail tab: the live read-back.
  *
- * The plain follow settings (distance, height, gimbal-point, designate
- * camera, HFOV, detector model) are declared in the manifest as native
- * `contributes.parameters`, so the GCS renders those controls itself — this
- * iframe does NOT re-implement them. The tab renders only what a native
- * control can't: the static plugin facts and the honest live read-back the
- * agent publishes (phase, lock state, commanding flag, range with its
- * uncertainty and cues, height source, the search for a lost subject,
- * latency). The re-acquire mode itself is a native parameter (rendered as a
- * Strict | Smart toggle); the tab shows the mode in effect.
+ * The follow settings are declared in the manifest, so the GCS draws them
+ * under this tab; this iframe does not repeat them. It renders what a native
+ * control cannot: the read-back the agent publishes (phase, lock state,
+ * commanding flag, range with its uncertainty and cues, height source, the
+ * search for a lost subject, latency).
  *
  * While the follow holds for the operator after a loss, the tab asks what to
  * do and offers the actions: resume the search (writes the next
@@ -29,7 +25,6 @@ import { useEffect, useState, type CSSProperties } from "react";
 
 import type { PluginContext } from "@altnautica/plugin-sdk";
 
-import { CAMERAS_CHANGED_TOPIC, cameraNameMap, normalizeConfig } from "./config";
 import { FOLLOW_STALE_MS, useFollowState } from "./follow-state";
 import {
   card,
@@ -40,12 +35,10 @@ import {
   sectionTitle,
 } from "./style";
 import {
-  DEFAULT_CONFIG,
   RECOVERY_PHASES,
   holdReasonLabelKey,
   isStaleHold,
   modeSummary,
-  type FollowConfig,
   type FollowState,
   type HeightReason,
   type SubjectSource,
@@ -99,33 +92,10 @@ export function FollowMeTab({
   const reading = followOverride
     ? { state: followOverride, ageMs: 0 }
     : live;
-  // Read-only view of the per-drone config so Specs can show the live camera.
-  // The settings are edited through the host's native parameter controls, not
-  // here, so the tab never writes config.
-  const [config, setConfig] = useState<FollowConfig>(DEFAULT_CONFIG);
   const [themeVars, setThemeVars] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    const off = ctx.config.onChange((next) => {
-      setConfig(normalizeConfig(next));
-    });
-    return off;
-  }, [ctx]);
-
-  useEffect(() => {
     const off = ctx.theme.onChange((vars) => setThemeVars(vars));
-    return off;
-  }, [ctx]);
-
-  // Camera display names from the host's node roster; absent until the host
-  // knows the roster, in which case the About row shows the raw id.
-  const [cameraNames, setCameraNames] = useState<ReadonlyMap<string, string>>(
-    () => new Map(),
-  );
-  useEffect(() => {
-    const off = ctx.events.subscribe(CAMERAS_CHANGED_TOPIC, (payload) => {
-      setCameraNames(cameraNameMap(payload));
-    });
     return off;
   }, [ctx]);
 
@@ -136,13 +106,12 @@ export function FollowMeTab({
     flexDirection: "column",
     gap: "0.75rem",
     padding: "0.875rem",
-    background: "var(--fm-bg, #0a0a0a)",
-    color: "var(--fm-text, #ededed)",
+    background: "var(--bg-primary, #000000)",
+    color: "var(--text-primary, #EDEDED)",
     fontFamily:
-      "var(--fm-font, var(--font-sans, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif))",
+      "var(--font-sans, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif)",
     minHeight: "100%",
     boxSizing: "border-box",
-    ["--fm-text-muted" as string]: "#94a3b8",
     ...(themeVars as CSSProperties),
   };
 
@@ -159,8 +128,6 @@ export function FollowMeTab({
       <h2 style={{ margin: 0, fontSize: "1rem", fontWeight: 600 }}>
         {t("tab.title")}
       </h2>
-
-      <SpecsSection t={t} config={config} cameraNames={cameraNames} />
 
       {!stale && reading.state?.phase === "holding-await-operator" ? (
         <AwaitPrompt t={t} ctx={ctx} follow={reading.state} />
@@ -203,18 +170,18 @@ function AwaitPrompt({
     fontSize: "0.8rem",
     padding: "0.3rem 0.6rem",
     borderRadius: "0.35rem",
-    border: "1px solid var(--fm-border, rgba(255,255,255,0.15))",
-    background: "var(--fm-surface, rgba(255,255,255,0.06))",
+    border: "1px solid var(--border-default, #222222)",
+    background: "var(--bg-secondary, #101010)",
     color: "inherit",
     cursor: "pointer",
   };
   return (
     <section
-      style={{ ...card, borderColor: "var(--fm-error, #ef4444)" }}
+      style={{ ...card, borderColor: "var(--status-error, #F25050)" }}
       data-testid="fm-prompt"
       role="alert"
     >
-      <h3 style={{ ...sectionTitle, color: "var(--fm-error, #ef4444)" }} data-testid="fm-prompt-title">
+      <h3 style={{ ...sectionTitle, color: "var(--status-error, #F25050)" }} data-testid="fm-prompt-title">
         {t("prompt.title")}
       </h3>
       <p style={{ margin: "0 0 0.5rem", fontSize: "0.8rem" }} data-testid="fm-prompt-body">
@@ -252,59 +219,10 @@ function AwaitPrompt({
         {t("prompt.action.redesignate")}
       </p>
       {error ? (
-        <p style={{ margin: "0.4rem 0 0", fontSize: "0.75rem", color: "var(--fm-error, #ef4444)" }} data-testid="fm-prompt-error">
+        <p style={{ margin: "0.4rem 0 0", fontSize: "0.75rem", color: "var(--status-error, #F25050)" }} data-testid="fm-prompt-error">
           {error}
         </p>
       ) : null}
-    </section>
-  );
-}
-
-function SpecsSection({
-  t,
-  config,
-  cameraNames,
-}: {
-  t: Translate;
-  config: FollowConfig;
-  cameraNames: ReadonlyMap<string, string>;
-}): JSX.Element {
-  const cameraId = config.designate_camera;
-  const cameraName = cameraNames.get(cameraId);
-  return (
-    <section style={card} data-testid="fm-specs">
-      <h3 style={sectionTitle}>{t("specs.title")}</h3>
-      <SpecRow label={t("specs.detector")} value={t("specs.detectorValue")} />
-      <SpecRow
-        label={t("specs.camera")}
-        value={
-          cameraId === "auto"
-            ? t("specs.cameraAuto")
-            : cameraName
-              ? t("specs.cameraNamed", { name: cameraName, id: cameraId })
-              : cameraId
-        }
-        testId="fm-camera"
-      />
-      <SpecRow
-        label={t("settings.reacquireMode")}
-        value={t(`reacquire.${config.reacquire_mode}`)}
-      />
-      <SpecRow
-        label={t("settings.uncertainMode")}
-        value={t(`uncertain_mode.${config.uncertain_mode}`)}
-        testId="fm-uncertain-mode"
-      />
-      <SpecRow
-        label={t("settings.predictiveSearch")}
-        value={config.predictive_search ? t("specs.on") : t("specs.off")}
-        testId="fm-predictive-search"
-      />
-      <SpecRow label={t("specs.fcMode")} value={t("specs.fcModeValue")} />
-      <SpecRow label={t("specs.resource")} value={t("specs.resourceValue")} />
-      <p style={{ margin: "0.4rem 0 0", fontSize: "0.7rem", ...mutedLabel }} data-testid="fm-settings-hint">
-        {t("specs.settingsHint")}
-      </p>
     </section>
   );
 }
@@ -427,8 +345,8 @@ function MetricsSection({
           <span
             style={{
               color: isStaleHold(f.holdReason)
-                ? "var(--fm-error, #ef4444)"
-                : "var(--fm-text-muted, #94a3b8)",
+                ? "var(--status-error, #F25050)"
+                : "var(--text-secondary, #B4B4B4)",
             }}
             data-testid="fm-hold-reason"
           >
@@ -566,23 +484,6 @@ function MetricsSection({
         testId="fm-height-setpoint"
       />
     </section>
-  );
-}
-
-function SpecRow({
-  label,
-  value,
-  testId,
-}: {
-  label: string;
-  value: string;
-  testId?: string;
-}): JSX.Element {
-  return (
-    <div style={labelRow}>
-      <span style={mutedLabel}>{label}</span>
-      <span data-testid={testId}>{value}</span>
-    </div>
   );
 }
 

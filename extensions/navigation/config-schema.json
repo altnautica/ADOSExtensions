@@ -4,510 +4,446 @@
   "title": "Navigation",
   "description": "Per-drone configuration for the ADOS Navigation plugin.",
   "properties": {
-    "mode": {
-      "type": "string",
-      "title": "Mode",
-      "description": "Operating mode. optical_flow uses a downward camera plus a rangefinder; optical_flow_degraded takes its scale from the barometer (or GPS height in outdoor mode) instead; external_nav sends the pose from a shared pose topic (for example a lidar SLAM) as ODOMETRY and switches the EKF source set; off keeps the plugin loaded but silent.",
-      "default": "off",
-      "enum": ["off", "optical_flow", "optical_flow_degraded", "external_nav"]
-    },
     "active": {
       "type": "boolean",
       "title": "Engaged",
-      "default": true,
-      "description": "Written by the Engage Skill. Off idles navigation: nothing is sent to the flight controller."
+      "description": "Written by the Engage Skill. Off idles navigation: nothing is sent to the flight controller.",
+      "default": true
+    },
+    "camera.camera_id": {
+      "type": "string",
+      "title": "Camera",
+      "description": "Pick one when the drone has several: automatic mixes the pictures of all of them.",
+      "default": "auto"
+    },
+    "camera.orientation": {
+      "type": "string",
+      "title": "The camera looks",
+      "description": "Optical flow needs one that looks down and does not start with another.",
+      "enum": [
+        "auto",
+        "downward",
+        "forward",
+        "side"
+      ],
+      "default": "auto"
+    },
+    "external_nav.extnav_set": {
+      "type": "integer",
+      "title": "Source set for this position",
+      "description": "The EK3_SRC set of the flight controller that takes external navigation.",
+      "minimum": 1,
+      "maximum": 3,
+      "default": 1
+    },
+    "external_nav.fallback_set": {
+      "type": "integer",
+      "title": "Source set to fall back to",
+      "description": "Used when the position is lost. It must not be the same set.",
+      "minimum": 1,
+      "maximum": 3,
+      "default": 2
+    },
+    "external_nav.gps_primary": {
+      "type": "boolean",
+      "title": "Prefer GPS",
+      "description": "Flies on GPS and switches to the position only while GPS is lost or worse than 5 m.",
+      "default": false
+    },
+    "external_nav.origin_alt_m": {
+      "type": "number",
+      "title": "Take-off altitude",
+      "description": "Above sea level.",
+      "minimum": -500,
+      "maximum": 9000
+    },
+    "external_nav.origin_lat_deg": {
+      "type": "number",
+      "title": "Take-off latitude",
+      "description": "Where the drone starts. The flight controller needs it to fly without GPS.",
+      "minimum": -90,
+      "maximum": 90
+    },
+    "external_nav.origin_lon_deg": {
+      "type": "number",
+      "title": "Take-off longitude",
+      "minimum": -180,
+      "maximum": 180
+    },
+    "external_nav.pose_topic": {
+      "type": "string",
+      "title": "Position topic",
+      "description": "Change it only to fly on another extension's position.",
+      "default": "plugin.navigation.pose"
+    },
+    "external_nav.rate_hz": {
+      "type": "number",
+      "title": "Most positions a second",
+      "minimum": 1,
+      "maximum": 50,
+      "default": 30
+    },
+    "firmware.type": {
+      "type": "string",
+      "title": "Flight controller",
+      "enum": [
+        "ardupilot",
+        "px4",
+        "inav"
+      ],
+      "default": "ardupilot"
     },
     "flow_quality_min": {
       "type": "integer",
-      "title": "Flow quality gate",
-      "description": "Minimum optical-flow quality (0-255) for the estimator to report converged and for the pre-arm flow check to pass.",
+      "title": "Lowest quality to use",
+      "description": "Below it nothing is sent and the pre-arm check fails.",
       "minimum": 0,
       "maximum": 255,
       "default": 50
     },
-    "outdoor": {
-      "type": "boolean",
-      "title": "Outdoor mode",
-      "default": false,
-      "description": "Outdoor mode: allow the GPS altitude rung, measured from the first 3D fix."
+    "mode": {
+      "type": "string",
+      "title": "Mode",
+      "enum": [
+        "off",
+        "optical_flow",
+        "optical_flow_degraded",
+        "external_nav"
+      ],
+      "default": "off"
     },
-    "camera": {
-      "$ref": "#/definitions/camera",
-      "title": "Camera"
+    "navigation.depth.extrinsic.pitch_deg": {
+      "type": "number",
+      "title": "Tilt",
+      "description": "-90° looks straight down.",
+      "minimum": -180,
+      "maximum": 180
     },
-    "external_nav": {
-      "type": "object",
-      "title": "External navigation",
-      "description": "Used in external_nav mode. The pose topic must be published by an installed plugin; the agent refuses the mode without it.",
-      "properties": {
-        "pose_topic": {
-          "type": "string",
-          "title": "Pose topic",
-          "description": "Shared topic carrying the pose descriptor (map frame converted to FRD).",
-          "default": "plugin.navigation.pose"
-        },
-        "origin_lla": {
-          "type": "array",
-          "title": "EKF origin",
-          "description": "[latitude deg, longitude deg, altitude m AMSL] of the take-off site. Sent as SET_GPS_GLOBAL_ORIGIN when the flight controller has none, is disarmed, GPS is not primary, and the external-nav source set's EK3_SRCn_POSXY reads 6 (ExternalNav), 5 s after the flight controller boots. Prefer the flight controller setting it at boot (AHRS_OPTIONS bit 4 with AHRS_ORIGIN_LAT/LON/ALT set to the same place). Required in external_nav mode unless GPS is primary.",
-          "items": { "type": "number" },
-          "minItems": 3,
-          "maxItems": 3
-        },
-        "rate_hz": {
-          "type": "number",
-          "title": "ODOMETRY rate (Hz)",
-          "default": 30,
-          "minimum": 1,
-          "maximum": 50
-        },
-        "extnav_set": {
-          "type": "integer",
-          "title": "External-nav source set",
-          "description": "EKF source set (EK3_SRCn) whose position source is ExternalNav.",
-          "default": 1,
-          "minimum": 1,
-          "maximum": 3
-        },
-        "fallback_set": {
-          "type": "integer",
-          "title": "Fallback source set",
-          "description": "EKF source set used when the external pose is lost (the flight controller's optical-flow set), or the GPS set when GPS is primary.",
-          "default": 2,
-          "minimum": 1,
-          "maximum": 3
-        },
-        "gps_primary": {
-          "type": "boolean",
-          "title": "GPS primary",
-          "description": "Fly on GPS and switch to the external pose only while the GPS has no 3D fix or reports a horizontal accuracy worse than 5 m.",
-          "default": false
-        }
-      }
+    "navigation.depth.extrinsic.roll_deg": {
+      "type": "number",
+      "title": "Rolled to the right",
+      "minimum": -180,
+      "maximum": 180
     },
-    "obstacle": {
-      "type": "object",
-      "title": "Obstacle feed",
-      "description": "Turns a shared planar scan into OBSTACLE_DISTANCE for the flight controller's proximity avoidance (PRX1_TYPE 2). On by default: it sends whenever a LiDAR scan arrives, with navigation engaged or not, so the flight controller's proximity backstop has data on a GNSS flight too. Off on a node with no flight controller.",
-      "properties": {
-        "enabled": {
-          "type": "boolean",
-          "title": "Enabled",
-          "default": true
-        },
-        "scan_topic": {
-          "type": "string",
-          "title": "Scan topic",
-          "default": "plugin.navigation.scan"
-        },
-        "sectors": {
-          "type": "integer",
-          "title": "Sectors",
-          "description": "Number of equal sectors over 360 degrees (72 = 5 degrees each).",
-          "default": 72,
-          "minimum": 1,
-          "maximum": 72
-        },
-        "rate_hz": {
-          "type": "number",
-          "title": "Rate (Hz)",
-          "default": 10,
-          "minimum": 1,
-          "maximum": 20
-        }
-      }
+    "navigation.depth.extrinsic.x_m": {
+      "type": "number",
+      "title": "Ahead of the centre",
+      "description": "Measured from the drone's centre.",
+      "minimum": -10,
+      "maximum": 10,
+      "default": 0
     },
-    "rangefinder": {
-      "type": "object",
-      "title": "Rangefinder",
-      "description": "Distance source used to scale optical flow into metric velocity.",
-      "properties": {
-        "topology": {
-          "type": "string",
-          "title": "Topology",
-          "description": "Where the rangefinder is wired. companion = plugin reads it; fc = flight controller already publishes DISTANCE_SENSOR; none = no rangefinder.",
-          "default": "fc",
-          "enum": ["companion", "fc", "none"]
-        },
-        "driver": {
-          "type": "string",
-          "title": "Driver",
-          "description": "fc_relay reads the flight controller's DISTANCE_SENSOR stream; tfluna_uart reads a Benewake TF-Luna on a companion serial port.",
-          "default": "fc_relay",
-          "enum": ["tfluna_uart", "fc_relay"]
-        },
-        "device": {
-          "type": "string",
-          "title": "Device node",
-          "description": "Serial device path (for example /dev/ttyUSB0) for the TF-Luna. Optional when topology is fc or none.",
-          "pattern": "^/dev/(ttyS|ttyUSB|ttyAMA|ttyACM|serial)[0-9]+$"
-        },
-        "baud": {
-          "type": "integer",
-          "title": "Baud rate",
-          "description": "Only used for the TF-Luna UART driver.",
-          "default": 115200,
-          "minimum": 1200,
-          "maximum": 1000000
-        }
-      },
-      "required": ["topology"]
+    "navigation.depth.extrinsic.y_m": {
+      "type": "number",
+      "title": "Right of the centre",
+      "minimum": -10,
+      "maximum": 10,
+      "default": 0
+    },
+    "navigation.depth.extrinsic.yaw_deg": {
+      "type": "number",
+      "title": "Turned to the right",
+      "minimum": -180,
+      "maximum": 180
+    },
+    "navigation.depth.extrinsic.z_m": {
+      "type": "number",
+      "title": "Below the centre",
+      "minimum": -10,
+      "maximum": 10,
+      "default": 0
+    },
+    "navigation.depth.realsense.fps": {
+      "type": "integer",
+      "title": "Pictures a second",
+      "enum": [
+        15,
+        30
+      ],
+      "default": 30
+    },
+    "navigation.depth.realsense.library": {
+      "type": "string",
+      "title": "RealSense library",
+      "description": "Installed with the extension."
+    },
+    "navigation.depth.realsense.serial": {
+      "type": "string",
+      "title": "Serial number",
+      "description": "Empty takes the first camera found.",
+      "default": ""
+    },
+    "navigation.depth.realsense.width": {
+      "type": "integer",
+      "title": "Picture size",
+      "enum": [
+        848,
+        640
+      ],
+      "default": 848
+    },
+    "navigation.depth.source": {
+      "type": "string",
+      "title": "Depth from",
+      "enum": [
+        "off",
+        "realsense",
+        "vision",
+        "we"
+      ],
+      "default": "off"
+    },
+    "navigation.depth.vision_camera": {
+      "type": "string",
+      "title": "Camera",
+      "description": "The camera the vision engine works out depth for.",
+      "default": ""
+    },
+    "navigation.depth.vision_max_fit_age_ms": {
+      "type": "integer",
+      "title": "Oldest scale to trust",
+      "description": "Depth whose real size was worked out longer ago than this is left out.",
+      "minimum": 0,
+      "maximum": 60000,
+      "default": 2000
+    },
+    "navigation.depth.we_host": {
+      "type": "string",
+      "title": "Simulator address",
+      "default": "127.0.0.1"
+    },
+    "navigation.depth.we_port": {
+      "type": "integer",
+      "title": "Simulator port",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 7810
+    },
+    "navigation.lidar.imu": {
+      "type": "string",
+      "title": "IMU in the rig",
+      "description": "fc uses the flight controller's attitude.",
+      "default": "imu0"
+    },
+    "navigation.lidar.lidar_id": {
+      "type": "string",
+      "title": "LiDAR in the rig",
+      "default": "lidar0"
+    },
+    "navigation.lidar.livox.host_ip": {
+      "type": "string",
+      "title": "This computer's address for a Livox",
+      "description": "Its address on the network the LiDAR is on."
+    },
+    "navigation.lidar.livox.lidar_ips": {
+      "type": "string",
+      "title": "Livox addresses",
+      "description": "Separated by commas. Empty takes any.",
+      "default": ""
+    },
+    "navigation.lidar.livox.sdk_library": {
+      "type": "string",
+      "title": "Livox SDK library",
+      "description": "Installed with the extension."
+    },
+    "navigation.lidar.project_dir": {
+      "type": "string",
+      "title": "LiDAR odometry project",
+      "description": "Installed with the extension."
+    },
+    "navigation.lidar.rplidar.baud": {
+      "type": "integer",
+      "title": "RPLIDAR speed",
+      "minimum": 1,
+      "maximum": 2000000,
+      "default": 460800
+    },
+    "navigation.lidar.rplidar.device": {
+      "type": "string",
+      "title": "RPLIDAR port",
+      "description": "auto finds it on USB. A serial port, or tcp:address:port. Empty turns it off.",
+      "default": "auto"
+    },
+    "navigation.lidar.runtime": {
+      "type": "string",
+      "title": "LiDAR odometry runtime",
+      "description": "Installed with the extension (`lib/<arch>-linux/kiss-icp-runtime`). A tree writable by group or others, or owned by another user, is refused."
+    },
+    "navigation.lidar.uv": {
+      "type": "string",
+      "title": "uv",
+      "description": "Developer fallback when no runtime is installed: the uv that syncs the odometry project into the data directory.",
+      "default": "uv"
     },
     "navigation.map_placement": {
       "type": "string",
-      "title": "Map placement",
-      "description": "Where the heavy map is built. The navigation map and the live occupancy always stay on board. onboard: full 5 cm sweep cloud on the drone. stream: raw scans stream to a reconstruction node, which builds the map live; the drone keeps a 20 cm cloud. post_flight: record only, upload after landing. hybrid: a 10 cm cloud on board plus the session uploaded after landing.",
+      "title": "Detailed map",
       "enum": [
+        "hybrid",
         "onboard",
         "stream",
-        "post_flight",
-        "hybrid"
+        "post_flight"
       ],
       "default": "hybrid"
     },
     "navigation.memory_budget_mb": {
-      "type": [
-        "integer",
-        "null"
-      ],
-      "title": "Map memory budget (MB)",
-      "description": "RAM the live map may hold: sweep cloud 60 %, occupancy 40 %. Unset: 80 % of this extension's memory cap.",
-      "minimum": 16,
-      "default": null
-    },
-    "navigation.pose_publish_interval_ms": {
       "type": "integer",
-      "title": "Pose publish interval (ms)",
-      "description": "Interval between published navigation poses in their own measurement time (33 for 30 Hz), kept on average; a pose up to half an interval early is published. The pose cannot publish faster than its provider estimates.",
-      "minimum": 0,
-      "default": 100
-    },
-    "navigation.takeoff_heading_deg": {
-      "type": [
-        "number",
-        "null"
-      ],
-      "title": "Take-off heading (deg)",
-      "description": "The heading the drone faces where it starts, degrees clockwise from true north. Set it when the flight controller takes its heading from the map indoors: the map's north is then fixed from it once and never from the flight controller. Leave empty to follow the flight controller's compass heading until take-off.",
-      "minimum": -360,
-      "maximum": 360,
-      "default": null
+      "title": "Memory for the map",
+      "minimum": 16,
+      "maximum": 65536
     },
     "navigation.pose_provider": {
       "type": "string",
-      "title": "Pose provider",
+      "title": "Position from",
+      "description": "Automatic takes the LiDAR when the drone has one with an IMU. The flight controller's own estimate is always the fallback.",
       "enum": [
         "auto",
-        "vio",
         "lidar",
+        "vio",
         "off"
       ],
-      "default": "auto",
-      "description": "auto: LiDAR odometry when the rig declares the LiDAR and its IMU, else Basalt VIO on a Visor stereo rig, else none. The flight controller's own EKF is not a Navigation pose: it is the flight controller's fallback source set."
+      "default": "auto"
     },
-    "navigation.vio": {
-      "type": "object",
-      "default": {},
-      "additionalProperties": false,
-      "properties": {
-        "binary": {
-          "type": "string"
-        },
-        "left": {
-          "type": "string",
-          "default": "cam_fl"
-        },
-        "right": {
-          "type": "string",
-          "default": "cam_fr"
-        },
-        "imu": {
-          "type": "string",
-          "default": "imu0"
-        },
-        "scale": {
-          "description": "Resolution VIO tracks at: 1 (as captured) or 0.5 (half in each direction, a quarter of the optical-flow work).",
-          "type": "number",
-          "enum": [1, 0.5],
-          "default": 1
-        }
-      }
+    "navigation.pose_publish_interval_ms": {
+      "type": "integer",
+      "title": "Time between positions",
+      "description": "33 ms is 30 a second. It is never faster than the sensor.",
+      "minimum": 0,
+      "maximum": 1000,
+      "default": 100
     },
-    "navigation.lidar": {
-      "type": "object",
-      "default": {},
-      "additionalProperties": false,
-      "properties": {
-        "lidar_id": {
-          "description": "Rig sensor id of the LiDAR; its `lidar.model` picks the driver.",
-          "type": "string",
-          "default": "lidar0"
-        },
-        "imu": {
-          "description": "Rig IMU a planar LiDAR's scans are levelled with. `fc` synthesises it from the flight controller's attitude for a companion without an IMU (declare a rig IMU sensor `fc` at the body origin).",
-          "type": "string",
-          "default": "imu0"
-        },
-        "runtime": {
-          "description": "Prebuilt KISS-ICP runtime the 3D LiDAR odometry runs on, relative to the install directory (default `lib/<arch>-linux/kiss-icp-runtime`, which the release installs per arch). A tree writable by group or others, or owned by another user, is refused.",
-          "type": "string"
-        },
-        "uv": {
-          "description": "Developer fallback when no runtime is installed: the uv that syncs the odometry project into the data dir (needs the package index). A bare name is looked up on PATH; a path is relative to the install directory.",
-          "type": "string",
-          "default": "uv"
-        },
-        "project_dir": {
-          "type": "string"
-        },
-        "rplidar": {
-          "type": "object",
-          "default": {},
-          "additionalProperties": false,
-          "properties": {
-            "device": {
-              "description": "Serial port path, `tcp:<host>:<port>`, or `auto` (USB discovery); empty turns the driver off.",
-              "type": "string",
-              "default": "auto"
-            },
-            "baud": {
-              "type": "integer",
-              "minimum": 1,
-              "default": 460800
-            }
-          }
-        },
-        "livox": {
-          "type": "object",
-          "default": {},
-          "additionalProperties": false,
-          "properties": {
-            "sdk_library": {
-              "type": "string"
-            },
-            "host_ip": {
-              "description": "Host address on the LiDAR's subnet; null turns the driver off.",
-              "type": [
-                "string",
-                "null"
-              ],
-              "default": null
-            },
-            "lidar_ips": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              },
-              "default": []
-            }
-          }
-        }
-      }
+    "navigation.takeoff_heading_deg": {
+      "type": "number",
+      "title": "Heading at take-off",
+      "description": "Set it when the compass cannot be trusted, for example indoors.",
+      "minimum": -360,
+      "maximum": 360
     },
-    "navigation.depth": {
-      "description": "Depth camera feeding the 3D map.",
-      "type": "object",
-      "default": {},
-      "additionalProperties": false,
-      "properties": {
-        "source": {
-          "description": "`realsense` (Intel RealSense D435i / D455), `we` (the World Engine depth stream), `vision` (the vision engine's camera depth on the plugin bus; needs the `vision.depth.read` permission) or `off`.",
-          "type": "string",
-          "enum": ["off", "realsense", "we", "vision"],
-          "default": "off"
-        },
-        "extrinsic": {
-          "description": "The camera's mount on the body: `translation_m` in body forward-right-down from the body origin, and the rotation as `rpy_deg` (roll, pitch, yaw, Z-Y-X; all zero looks forward, pitch -90 straight down) or `quat_wxyz`, not both. Neither: straight ahead, except for `vision`, which then takes the camera pitch the vision engine reports.",
-          "type": "object",
-          "default": {},
-          "additionalProperties": false,
-          "properties": {
-            "translation_m": {
-              "type": "array",
-              "items": { "type": "number", "minimum": -10, "maximum": 10 },
-              "minItems": 3,
-              "maxItems": 3,
-              "default": [0, 0, 0]
-            },
-            "rpy_deg": {
-              "type": ["array", "null"],
-              "items": { "type": "number" },
-              "minItems": 3,
-              "maxItems": 3,
-              "default": null
-            },
-            "quat_wxyz": {
-              "type": ["array", "null"],
-              "items": { "type": "number" },
-              "minItems": 4,
-              "maxItems": 4,
-              "default": null
-            }
-          }
-        },
-        "we_host": {
-          "description": "Address of the World Engine host serving the depth stream.",
-          "type": "string",
-          "default": "127.0.0.1"
-        },
-        "we_port": {
-          "description": "The vehicle's depth port: 7810 plus its SITL lease.",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 65535,
-          "default": 7810
-        },
-        "vision_camera": {
-          "description": "`vision` (required): the camera whose depth the service leases from the vision engine (renewed every 5 s, released on stop) and maps.",
-          "type": "string",
-          "default": ""
-        },
-        "vision_max_fit_age_ms": {
-          "description": "`vision`: a frame whose metric scale fit is older than this is counted and left out of the map, milliseconds.",
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 60000,
-          "default": 2000
-        },
-        "realsense": {
-          "type": "object",
-          "default": {},
-          "additionalProperties": false,
-          "properties": {
-            "library": {
-              "type": "string"
-            },
-            "width": {
-              "type": "integer",
-              "enum": [848, 640],
-              "default": 848
-            },
-            "height": {
-              "type": "integer",
-              "enum": [480],
-              "default": 480
-            },
-            "fps": {
-              "type": "integer",
-              "enum": [15, 30],
-              "default": 30
-            },
-            "serial": {
-              "description": "Only the camera with this serial number; empty takes the first found.",
-              "type": "string",
-              "default": ""
-            }
-          }
-        }
-      }
+    "navigation.vio.binary": {
+      "type": "string",
+      "title": "VIO program",
+      "description": "Installed with the extension. A relative path starts at the install directory."
     },
-    "navigation.voxmap": {
-      "description": "The 3D voxel map the ADOS pilot plans and brakes on, published to it through shared memory at 10 Hz.",
-      "type": "object",
-      "default": {},
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "null: on when the LiDAR is a 3D LiDAR, when a depth camera is configured, or when the LiDAR is planar and `planar` is true. true or false forces it.",
-          "type": ["boolean", "null"],
-          "default": null
-        },
-        "planar": {
-          "description": "Feed planar LiDAR scans into the map, placed at their true height from the attitude; only returns within the flight band count.",
-          "type": "boolean",
-          "default": false
-        },
-        "window": {
-          "description": "`default`: 0.2 m voxels over 24 x 24 x 10 m. `fine`: 0.15 m voxels over 30 x 30 x 12 m, for an RK3588-class board with 8 GB.",
-          "type": "string",
-          "enum": ["default", "fine"],
-          "default": "default"
-        },
-        "esdf_every": {
-          "description": "Update the obstacle-distance field every this many map frames (2 halves its cost on a slower board).",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 10,
-          "default": 1
-        },
-        "depth_max_range_m": {
-          "description": "Depth camera returns farther than this are left out of the map, metres.",
-          "type": "number",
-          "minimum": 0.5,
-          "maximum": 20,
-          "default": 10
-        }
-      }
+    "navigation.vio.imu": {
+      "type": "string",
+      "title": "IMU in the rig",
+      "default": "imu0"
     },
-    "firmware": {
-      "type": "object",
-      "title": "Flight firmware",
-      "properties": {
-        "type": {
-          "type": "string",
-          "title": "Firmware",
-          "description": "Flight controller firmware. ArduPilot and iNav (7.0+) receive OPTICAL_FLOW; PX4 receives OPTICAL_FLOW_RAD. Betaflight is not supported because the firmware has no position estimator.",
-          "default": "ardupilot",
-          "enum": ["ardupilot", "px4", "inav"]
-        }
-      },
-      "required": ["type"]
-    }
-  },
-  "required": ["mode", "camera", "firmware"],
-  "definitions": {
-    "camera": {
-      "type": "object",
-      "properties": {
-        "camera_id": {
-          "type": "string",
-          "title": "Flow camera id",
-          "description": "Agent camera id the flow is computed from, for example the downward camera. Empty takes frames from every camera.",
-          "default": ""
-        },
-        "device_path": {
-          "type": "string",
-          "title": "Device path",
-          "description": "Reported to the GCS as the camera when no flow camera id is set. Frames come from the agent's vision bus; choose the captured camera in the agent's camera settings.",
-          "default": "/dev/video0",
-          "pattern": "^/dev/video[0-9]+$"
-        },
-        "bus_type": {
-          "type": "string",
-          "title": "Bus type",
-          "default": "uvc",
-          "enum": ["uvc", "csi"]
-        },
-        "orientation": {
-          "type": "string",
-          "title": "Mount orientation",
-          "description": "Both optical-flow modes need downward (or auto); forward or side leaves navigation disengaged.",
-          "default": "auto",
-          "enum": ["forward", "downward", "side", "auto"]
-        },
-        "width": {
-          "type": "integer",
-          "title": "Capture width",
-          "default": 640,
-          "minimum": 64,
-          "maximum": 4096
-        },
-        "height": {
-          "type": "integer",
-          "title": "Capture height",
-          "default": 480,
-          "minimum": 64,
-          "maximum": 4096
-        },
-        "fps": {
-          "type": "integer",
-          "title": "Frames per second",
-          "default": 30,
-          "minimum": 1,
-          "maximum": 240
-        }
-      },
-      "required": ["bus_type"]
+    "navigation.vio.left": {
+      "type": "string",
+      "title": "Left camera in the rig",
+      "default": "cam_fl"
+    },
+    "navigation.vio.right": {
+      "type": "string",
+      "title": "Right camera in the rig",
+      "default": "cam_fr"
+    },
+    "navigation.vio.scale": {
+      "type": "number",
+      "title": "Picture size used",
+      "description": "Half is a quarter of the work.",
+      "enum": [
+        1,
+        0.5
+      ],
+      "default": 1
+    },
+    "navigation.voxmap.depth_max_range_m": {
+      "type": "number",
+      "title": "Farthest depth to trust",
+      "minimum": 0.5,
+      "maximum": 20,
+      "default": 10
+    },
+    "navigation.voxmap.enabled": {
+      "type": "string",
+      "title": "Keep the map",
+      "description": "Automatic keeps it when a 3D LiDAR or a depth camera is set up.",
+      "enum": [
+        "auto",
+        "on",
+        "off"
+      ],
+      "default": "auto"
+    },
+    "navigation.voxmap.esdf_every": {
+      "type": "integer",
+      "title": "Update distances every",
+      "description": "In map frames. 2 halves the work on a slow board.",
+      "minimum": 1,
+      "maximum": 10,
+      "default": 1
+    },
+    "navigation.voxmap.planar": {
+      "type": "boolean",
+      "title": "Use a flat LiDAR too",
+      "description": "It sees one tilted slice, so only returns at flight height count.",
+      "default": false
+    },
+    "navigation.voxmap.window": {
+      "type": "string",
+      "title": "Size and detail",
+      "enum": [
+        "default",
+        "fine"
+      ],
+      "default": "default"
+    },
+    "obstacle.enabled": {
+      "type": "boolean",
+      "title": "Send obstacles",
+      "default": true
+    },
+    "obstacle.rate_hz": {
+      "type": "number",
+      "title": "Most updates a second",
+      "minimum": 1,
+      "maximum": 20,
+      "default": 10
+    },
+    "obstacle.scan_topic": {
+      "type": "string",
+      "title": "Scan topic",
+      "description": "Change it only to use another extension's scan.",
+      "default": "plugin.navigation.scan"
+    },
+    "obstacle.sectors": {
+      "type": "integer",
+      "title": "Directions around the drone",
+      "description": "72 is one every 5°.",
+      "minimum": 1,
+      "maximum": 72,
+      "default": 72
+    },
+    "outdoor": {
+      "type": "boolean",
+      "title": "Use GPS height",
+      "description": "For flights outdoors: height may come from GPS, measured from the first fix.",
+      "default": false
+    },
+    "rangefinder.baud": {
+      "type": "integer",
+      "title": "Rangefinder speed",
+      "minimum": 1200,
+      "maximum": 1000000,
+      "default": 115200
+    },
+    "rangefinder.device": {
+      "type": "string",
+      "title": "Rangefinder port",
+      "default": "/dev/ttyUSB0"
+    },
+    "rangefinder.topology": {
+      "type": "string",
+      "title": "Rangefinder",
+      "description": "Where it is wired. On this computer it is a TF-Luna on a serial port.",
+      "enum": [
+        "fc",
+        "companion",
+        "none"
+      ],
+      "default": "fc"
     }
   }
 }

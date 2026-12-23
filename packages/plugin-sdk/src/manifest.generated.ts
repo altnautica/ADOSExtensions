@@ -123,6 +123,7 @@ export interface GcsContributes {
   models?: {
     [k: string]: unknown | undefined;
   }[];
+  node_home_tabs?: NodeHomeTab[];
   node_surfaces?: NodeSurface[];
   notifications?: {
     [k: string]: unknown | undefined;
@@ -193,6 +194,20 @@ export interface McpTool {
   name: string;
   safety_class: "read" | "secret_read" | "safe_write" | "admin" | "flight_action" | "destructive";
   title?: string | null;
+}
+
+/**
+ * A tab the plugin adds to a node's home page in the GCS (the
+ * ``node.home`` slot), rendered in a sandboxed iframe and gated by the
+ * ``ui.slot.node-home`` permission. ``profile`` narrows the node profiles it
+ * appears on (``None`` = every profile).
+ */
+export interface NodeHomeTab {
+  icon?: string | null;
+  id: string;
+  order?: number | null;
+  profile?: ("drone" | "ground-station" | "workstation" | "compute" | "visor")[] | null;
+  title: string;
 }
 
 /**

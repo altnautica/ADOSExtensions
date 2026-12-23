@@ -57,8 +57,18 @@ gcs:
         title: "tab.title"
         icon: "sparkles"
         order: 90
-    # Native, declarative settings the GCS renders without an iframe. Each
-    # value is written to the per-node plugin config the agent reads live.
+    # Native settings the GCS draws without an iframe. A section is a card; a
+    # parameter joins it through `ui.group`, and the section's drawing is bound
+    # to its parameters. Each value is written to the per-node plugin config
+    # the agent reads live.
+    settings:
+      - id: behavior
+        title: "settings.behavior.title"
+        description: "settings.behavior.description"
+        icon: sliders-horizontal
+        visual:
+          kind: gauge
+          bind: { value: rate_hz }
     parameters:
       - key: rate_hz
         binding: plugin.config
@@ -72,7 +82,8 @@ gcs:
           widget: range
           label: "settings.rate"
           help: "settings.rateHelp"
-          group: "settings.group"
+          unit: Hz
+          group: behavior
           order: 10
       - key: greeting
         binding: plugin.config
@@ -81,10 +92,14 @@ gcs:
           enum: ["hello", "namaste", "hola"]
           default: "hello"
         ui:
-          widget: enum
+          widget: segmented
           label: "settings.greeting"
-          group: "settings.group"
+          group: behavior
           order: 20
+          options:
+            - { value: hello, label: "Hello" }
+            - { value: namaste, label: "Namaste" }
+            - { value: hola, label: "Hola" }
       # A model picker bound to the shared vision detector. The picker lists
       # every registered `detection`-task model, including one this plugin
       # contributes once the `models` block below is enabled.
@@ -97,7 +112,7 @@ gcs:
           widget: model
           task: detection
           label: "settings.detector"
-          group: "settings.group"
+          group: behavior
           order: 30
     # The vision model this plugin requires/contributes. Per-board variants let
     # the agent pick the right artifact for the companion's silicon. Shipped

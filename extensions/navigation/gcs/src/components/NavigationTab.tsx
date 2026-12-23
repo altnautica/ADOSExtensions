@@ -79,8 +79,8 @@ export function NavigationTab(props: NavigationTabProps): JSX.Element {
     flexDirection: "column",
     gap: "0.75rem",
     padding: "0.875rem",
-    background: "var(--vn-bg, #0a0a0a)",
-    color: "var(--vn-text, #ededed)",
+    background: "var(--bg-primary, #000000)",
+    color: "var(--text-primary, #EDEDED)",
     minHeight: "100%",
     boxSizing: "border-box",
     ...(themeVars as CSSProperties),
@@ -186,7 +186,7 @@ const title: CSSProperties = {
 const replayButton: CSSProperties = {
   background: "transparent",
   border: "none",
-  color: "var(--vn-text-muted, #94a3b8)",
+  color: "var(--text-secondary, #B4B4B4)",
   fontSize: "0.8125rem",
   cursor: "pointer",
   padding: "0 0.5rem",
@@ -198,8 +198,8 @@ const staleNotice: CSSProperties = {
   margin: 0,
   padding: "0.5rem 0.75rem",
   borderRadius: "0.375rem",
-  border: "1px solid var(--vn-border, rgba(255,255,255,0.08))",
-  color: "var(--vn-text-2, #b4b4b4)",
+  border: "1px solid var(--border-default, #222222)",
+  color: "var(--text-secondary, #B4B4B4)",
   fontSize: "0.8125rem",
 };
 const body: CSSProperties = {
@@ -208,10 +208,10 @@ const body: CSSProperties = {
   gap: "0.75rem",
 };
 const unsupportedCard: CSSProperties = {
-  background: "var(--vn-surface, rgba(255,255,255,0.02))",
-  border: "1px solid var(--vn-border, rgba(255,255,255,0.08))",
+  background: "var(--bg-secondary, #101010)",
+  border: "1px solid var(--border-default, #222222)",
   borderRadius: "0.5rem",
   padding: "0.875rem 1rem",
-  color: "var(--vn-text-3, #94a3b8)",
+  color: "var(--text-secondary, #B4B4B4)",
   fontSize: "0.8125rem",
 };

@@ -91,9 +91,17 @@ _REOPEN_DELAY_S = 5.0
 BackendFactory = Callable[[], LibUvcBackend]
 
 
-def _frame_readout(frame: Any) -> dict[str, Any] | None:
-    """Compute the centre-reticle spot temperature and frame extrema from a
-    radiometric frame, as the lightweight overlay read-back.
+def _spot_index(value: Any, size: int) -> int:
+    """A stored spot coordinate inside the frame; the middle when unset."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return size // 2
+    return min(max(value, 0), size - 1)
+
+
+def _frame_readout(frame: Any, point: tuple[Any, Any]) -> dict[str, Any] | None:
+    """Compute the temperature at the spot meter's ``(x, y)`` point and the
+    frame extrema from a radiometric frame, as the lightweight overlay
+    read-back.
 
     Returns ``None`` when the frame carries no usable Y16 grid."""
     import array
@@ -120,10 +128,8 @@ def _frame_readout(frame: Any) -> dict[str, Any] | None:
             DEFAULT_TLINEAR_RESOLUTION_K_PER_COUNT,
         )
     )
-    # Centre reticle: the conventional fixed spot-meter position. The operator
-    # aims the camera to place the subject under it.
-    sx = width // 2
-    sy = height // 2
+    sx = _spot_index(point[0], width)
+    sy = _spot_index(point[1], height)
     spot_c = celsius_from_y16(grid[sy * width + sx], res)
     min_c, max_c = celsius_grid_extrema(grid, res)
     return {
@@ -147,7 +153,7 @@ class ThermalUsbPlugin:
     """
 
     plugin_id = "com.altnautica.thermal-flir-lepton-usb"
-    version = "1.4.5"
+    version = "1.5.0"
 
     def __init__(self, backend_factory: BackendFactory | None = None) -> None:
         self._backend_factory: BackendFactory | None = backend_factory
@@ -428,8 +434,8 @@ class ThermalUsbPlugin:
         overlay renders on the ``camera.thermal.frame`` channel.
 
         The colorized picture rides the video pipeline (the stream leg); this
-        carries only the lightweight radiometric read-back (spot temperature at
-        the centre reticle plus the frame extrema), so the overlay has a live
+        carries only the lightweight radiometric read-back (temperature at the
+        spot meter's point plus the frame extrema), so the overlay has a live
         temperature to draw over the video without shipping the whole Y16 grid
         over the heartbeat."""
         frames = self._frames
@@ -440,7 +446,8 @@ class ThermalUsbPlugin:
         except Exception as exc:  # noqa: BLE001
             self._log(f"thermal frame read failed: {exc}")
             frame = None
-        readout = _frame_readout(frame) if frame is not None else None
+        point = (await self._cfg("spot_x", None), await self._cfg("spot_y", None))
+        readout = _frame_readout(frame, point) if frame is not None else None
         if readout is None:
             await self._note_frame_read_failure()
             return

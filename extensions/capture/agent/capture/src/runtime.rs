@@ -20,7 +20,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 pub use ados_mapping_pose::config::ConfigError;
-use ados_mapping_pose::config::{integer, optional_unsigned, typed, unsigned};
+use ados_mapping_pose::config::{integer, optional_unsigned, typed, typed_group, unsigned};
 use ados_mapping_protocol::capture::POSE_COV_LEN;
 use ados_mapping_protocol::capture_ctl::{ExposureMode, ExposureView};
 
@@ -31,14 +31,14 @@ use crate::recorder::convert::ImageEncoding;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SegmentSettings {
-    pub max_bytes: u64,
+    pub max_mb: u64,
     pub max_duration_s: u64,
 }
 
 impl Default for SegmentSettings {
     fn default() -> Self {
         Self {
-            max_bytes: 4 << 30,
+            max_mb: 4096,
             max_duration_s: 600,
         }
     }
@@ -47,7 +47,7 @@ impl Default for SegmentSettings {
 impl SegmentSettings {
     pub fn limits(&self) -> ados_capture_contract::SegmentLimits {
         ados_capture_contract::SegmentLimits {
-            max_bytes: self.max_bytes.max(1 << 20),
+            max_bytes: self.max_mb.max(1).saturating_mul(1 << 20),
             max_duration_ns: self.max_duration_s.max(1) * 1_000_000_000,
         }
     }
@@ -202,12 +202,18 @@ pub const CONFIG_KEYS: &[&str] = &[
     KEY_MAX_INTERVAL_MS,
     KEY_MAX_KEYFRAMES,
     KEY_INTRINSICS,
-    KEY_POSE_PRIOR,
+    "capture.pose_prior.position_sigma_m",
+    "capture.pose_prior.gnss_uere_m",
+    "capture.pose_prior.orientation_sigma_rad",
     KEY_RECORD_ON_START,
     KEY_IMAGE_ENCODING,
     KEY_MAINS_HZ,
-    KEY_EXPOSURE,
-    KEY_SEGMENT,
+    "capture.exposure.locked",
+    "capture.exposure.exposure_us",
+    "capture.exposure.gain",
+    "capture.exposure.mode",
+    "capture.segment.max_mb",
+    "capture.segment.max_duration_s",
     KEY_MEMORY_BUDGET_MB,
     KEY_RECONSTRUCT_STEPS,
     KEY_POSE_SOURCE,
@@ -221,6 +227,8 @@ pub const KEY_MIN_ROTATION_RAD: &str = "capture.selection.min_rotation_rad";
 pub const KEY_MAX_INTERVAL_MS: &str = "capture.selection.max_interval_ms";
 pub const KEY_MAX_KEYFRAMES: &str = "capture.selection.max_keyframes";
 pub const KEY_INTRINSICS: &str = "capture.intrinsics";
+/// What the settings of the pose prior sit under; also `KEY_EXPOSURE` and
+/// `KEY_SEGMENT` for theirs.
 pub const KEY_POSE_PRIOR: &str = "capture.pose_prior";
 pub const KEY_RECORD_ON_START: &str = "capture.record_on_start";
 pub const KEY_IMAGE_ENCODING: &str = "capture.image_encoding";
@@ -244,16 +252,36 @@ pub enum PoseSourceChoice {
     Navigation,
 }
 
-/// The initial exposure lock: unlocked, walking caps.
-fn default_exposure() -> ExposureView {
-    ExposureView {
-        locked: false,
-        exposure_us: None,
-        gain: None,
-        mode: Some(ExposureMode::Walking),
-        applied: false,
-        reason: None,
+/// The exposure a session starts with (`capture.exposure`): unlocked with
+/// walking caps by default.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ExposureStart {
+    locked: bool,
+    exposure_us: Option<u32>,
+    gain: Option<f32>,
+    mode: Option<ExposureMode>,
+}
+
+/// Move a node's settings an older version stored as nested maps to the flat
+/// keys, once.
+pub async fn carry_nested(ctx: &ados_sdk::PluginContext) {
+    let roots = [KEY_POSE_PRIOR, KEY_EXPOSURE, KEY_SEGMENT];
+    if let Err(e) = ados_flat_config::carry_nested(ctx, &roots, rename_carried).await {
+        tracing::warn!(error = %e, "capture_config_carry_over_failed");
     }
+}
+
+/// Turn the older version's values into today's keys and leave out the rest.
+fn rename_carried(values: &mut ados_flat_config::Values) {
+    if let Some(bytes) = values
+        .remove("capture.segment.max_bytes")
+        .and_then(|v| v.as_u64())
+    {
+        let mb = (bytes >> 20).max(1);
+        values.insert("capture.segment.max_mb".into(), mb.into());
+    }
+    values.retain(|key, _| CONFIG_KEYS.contains(&key.as_str()));
 }
 
 /// The capture service's full runtime configuration.
@@ -316,7 +344,10 @@ impl Default for CaptureRuntimeConfig {
             record_on_start: false,
             image_encoding: ImageEncoding::Raw,
             mains_hz: 50,
-            exposure: default_exposure(),
+            exposure: ExposureView {
+                mode: Some(ExposureMode::Walking),
+                ..ExposureView::default()
+            },
             segment: SegmentSettings::default(),
             memory_budget_mb: None,
             reconstruct_steps: None,
@@ -380,9 +411,16 @@ impl CaptureRuntimeConfig {
         let mains_hz = mains_hz(values)?;
         // The configured exposure goes through the same flicker/cap rule as
         // an operator request.
+        let start: ExposureStart = typed_group(values, KEY_EXPOSURE)?;
         let exposure = crate::quality::flicker::settle_exposure(
             &ExposureView::default(),
-            typed(values, KEY_EXPOSURE, default_exposure())?,
+            ExposureView {
+                locked: start.locked,
+                exposure_us: start.exposure_us,
+                gain: start.gain,
+                mode: start.mode.or(Some(ExposureMode::Walking)),
+                ..ExposureView::default()
+            },
             mains_hz,
         );
         let memory_budget_mb = optional_unsigned(values, KEY_MEMORY_BUDGET_MB)?;
@@ -397,12 +435,12 @@ impl CaptureRuntimeConfig {
                 selection,
             },
             intrinsics: intrinsics(values)?,
-            pose_prior: typed(values, KEY_POSE_PRIOR, PosePrior::default())?,
+            pose_prior: typed_group(values, KEY_POSE_PRIOR)?,
             record_on_start: typed(values, KEY_RECORD_ON_START, false)?,
             image_encoding: typed(values, KEY_IMAGE_ENCODING, ImageEncoding::Raw)?,
             mains_hz,
             exposure,
-            segment: typed(values, KEY_SEGMENT, SegmentSettings::default())?,
+            segment: typed_group(values, KEY_SEGMENT)?,
             memory_budget_mb,
             reconstruct_steps,
             pose_source: typed(values, KEY_POSE_SOURCE, PoseSourceChoice::Auto)?,

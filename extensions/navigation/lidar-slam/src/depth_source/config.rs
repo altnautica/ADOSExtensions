@@ -1,26 +1,17 @@
-//! `navigation.depth`: which depth camera feeds the 3D map, where it sits on
-//! the body, and the per-driver settings. [`resolve`] reads and validates the
-//! key; a value that would not run is refused with the offending field named.
+//! `navigation.depth.*`: which depth camera feeds the 3D map, where it sits
+//! on the body, and the per-driver settings. [`resolve`] reads and validates
+//! the keys; a value that would not run is refused with the offending field
+//! named.
 //!
-//! ```json
-//! {
-//!   "source": "we",
-//!   "extrinsic": { "translation_m": [0.13, 0.0, 0.0], "rpy_deg": [0.0, -20.0, 0.0] },
-//!   "we_host": "192.0.2.1",
-//!   "we_port": 7810
-//! }
-//! ```
-//!
-//! The extrinsic is the camera's mount on the body: `translation_m` is its
-//! position in body FRD (forward, right, down) from the body origin, and the
-//! rotation is either `rpy_deg` (roll, pitch, yaw, Z-Y-X; all zero looks
-//! along body +x, pitch −90 looks straight down) or `quat_wxyz` (the unit
-//! quaternion taking the camera's own FRD axes into body FRD), never both.
-//! Neither means the camera looks straight ahead.
+//! The extrinsic is the camera's mount on the body: `x_m`, `y_m` and `z_m`
+//! are its position in body FRD (forward, right, down) from the body origin,
+//! and `roll_deg`, `pitch_deg` and `yaw_deg` (Z-Y-X) its rotation: all zero
+//! looks along body +x, pitch −90 straight down. No angle at all means the
+//! camera looks straight ahead, or the way its own frames say.
 
 use std::collections::BTreeMap;
 
-use ados_mapping_pose::config::{typed, ConfigError};
+use ados_mapping_pose::config::{typed_group, ConfigError};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -42,13 +33,25 @@ pub enum DepthSourceKind {
     Vision,
 }
 
-/// The camera mount as configured (`navigation.depth.extrinsic`).
+/// The camera mount as configured (`navigation.depth.extrinsic`): its place
+/// on the body and the way it looks.
 #[derive(Debug, Clone, PartialEq, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct ExtrinsicConfig {
-    pub translation_m: [f64; 3],
-    pub rpy_deg: Option<[f64; 3]>,
-    pub quat_wxyz: Option<[f64; 4]>,
+    pub x_m: f64,
+    pub y_m: f64,
+    pub z_m: f64,
+    pub roll_deg: Option<f64>,
+    pub pitch_deg: Option<f64>,
+    pub yaw_deg: Option<f64>,
+}
+
+impl ExtrinsicConfig {
+    /// Whether an angle is given. Without one the camera looks straight
+    /// ahead, or the way its own frames say.
+    pub fn is_turned(&self) -> bool {
+        self.roll_deg.is_some() || self.pitch_deg.is_some() || self.yaw_deg.is_some()
+    }
 }
 
 /// RealSense stream settings (`navigation.depth.realsense`).
@@ -135,8 +138,8 @@ impl DepthSettings {
                 }
             }
             DepthSourceKind::Vision => {
-                if self.vision_camera.trim().is_empty() {
-                    return Err("vision_camera: empty".into());
+                if matches!(self.vision_camera.trim(), "" | "auto") {
+                    return Err("vision_camera: pick the camera".into());
                 }
                 if self.vision_max_fit_age_ms > VISION_MAX_FIT_AGE_CAP_MS {
                     return Err(format!(
@@ -172,41 +175,26 @@ impl DepthSettings {
 
     fn extrinsic_checked(&self) -> Result<Extrinsic, String> {
         let e = &self.extrinsic;
-        let finite = |v: &[f64]| v.iter().all(|x| x.is_finite());
-        if !finite(&e.translation_m) {
-            return Err("extrinsic.translation_m: not finite".into());
+        let at = [e.x_m, e.y_m, e.z_m];
+        if at.iter().any(|x| !x.is_finite() || x.abs() > 10.0) {
+            return Err("extrinsic: more than 10 m from the body origin".into());
         }
-        if e.translation_m.iter().any(|x| x.abs() > 10.0) {
-            return Err("extrinsic.translation_m: more than 10 m from the body origin".into());
+        let angles = [e.roll_deg, e.pitch_deg, e.yaw_deg].map(|a| a.unwrap_or(0.0));
+        if angles.iter().any(|a| !a.is_finite()) {
+            return Err("extrinsic: an angle is not a number".into());
         }
-        let t = e.translation_m.map(|x| x as f32);
-        match (e.rpy_deg, e.quat_wxyz) {
-            (Some(_), Some(_)) => Err("extrinsic: give rpy_deg or quat_wxyz, not both".into()),
-            (Some(rpy), None) if !finite(&rpy) => Err("extrinsic.rpy_deg: not finite".into()),
-            (Some(rpy), None) => Ok(Extrinsic::from_rpy_deg(t, rpy)),
-            (None, Some(q)) => {
-                let n = q.iter().map(|x| x * x).sum::<f64>().sqrt();
-                if !finite(&q) || !(0.5..=1.5).contains(&n) {
-                    return Err(format!(
-                        "extrinsic.quat_wxyz: norm {n} is not a unit quaternion"
-                    ));
-                }
-                Ok(Extrinsic::from_quat_wxyz(t, q))
-            }
-            (None, None) => Ok(Extrinsic {
-                t,
-                ..Extrinsic::identity()
-            }),
-        }
+        Ok(Extrinsic::from_rpy_deg(at.map(|x| x as f32), angles))
     }
 }
 
-/// `key` as [`DepthSettings`], validated; defaults (source off) when absent.
+/// The keys under `root` as [`DepthSettings`], validated; defaults (source
+/// off) when absent.
 pub fn resolve(
     values: &BTreeMap<String, Value>,
-    key: &'static str,
+    root: &'static str,
 ) -> Result<DepthSettings, ConfigError> {
-    let s: DepthSettings = typed(values, key, DepthSettings::default())?;
-    s.validate().map_err(|reason| ConfigError { key, reason })?;
+    let s: DepthSettings = typed_group(values, root)?;
+    s.validate()
+        .map_err(|reason| ConfigError { key: root, reason })?;
     Ok(s)
 }

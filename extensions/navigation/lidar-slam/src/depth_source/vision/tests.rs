@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use ados_protocol::vision_depth_frame::{DepthFit, FRAME_COLS, FRAME_ROWS};
 use serde_json::json;
 
@@ -140,29 +138,25 @@ fn the_source_is_unavailable_until_subscribed_and_configures() {
     };
     assert!(e.to_string().contains("vision.depth.read"), "{e}");
 
-    let values = BTreeMap::from([(
-        "navigation.depth".to_string(),
-        json!({"source": "vision", "vision_camera": "main"}),
-    )]);
-    let s: DepthSettings = resolve(&values, "navigation.depth").unwrap();
+    let load = |v: serde_json::Value| {
+        let root = "navigation.depth";
+        resolve(&ados_mapping_pose::config::flat(root, &v), root)
+    };
+    let s: DepthSettings = load(json!({"source": "vision", "vision_camera": "main"})).unwrap();
     assert_eq!(s.source, DepthSourceKind::Vision);
     assert_eq!(
         (s.vision_camera.as_str(), s.vision_max_fit_age_ms),
         ("main", 2000)
     );
-    let over = BTreeMap::from([(
-        "navigation.depth".to_string(),
-        json!({"source": "vision", "vision_camera": "main", "vision_max_fit_age_ms": 70000}),
-    )]);
-    assert!(resolve(&over, "navigation.depth")
-        .unwrap_err()
-        .reason
-        .contains("vision_max_fit_age_ms"));
-    let unnamed = BTreeMap::from([("navigation.depth".to_string(), json!({"source": "vision"}))]);
-    assert!(resolve(&unnamed, "navigation.depth")
-        .unwrap_err()
-        .reason
-        .contains("vision_camera"));
+    for (bad, field) in [
+        (
+            json!({"source": "vision", "vision_camera": "main", "vision_max_fit_age_ms": 70000}),
+            "vision_max_fit_age_ms",
+        ),
+        (json!({"source": "vision"}), "vision_camera"),
+    ] {
+        assert!(load(bad).unwrap_err().reason.contains(field), "{field}");
+    }
 }
 
 #[test]
