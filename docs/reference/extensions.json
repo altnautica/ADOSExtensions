@@ -4,7 +4,7 @@
     {
       "id": "com.altnautica.capture",
       "name": "ADOS Capture",
-      "version": "1.0.1",
+      "version": "1.1.0",
       "description": "Record capture sessions on a drone or Visor and hand them to a reconstruction node.",
       "category": null,
       "supported_boards": [
@@ -46,7 +46,7 @@
     {
       "id": "com.altnautica.follow-me",
       "name": "ADOS Follow-Me",
-      "version": "0.7.2",
+      "version": "0.8.0",
       "description": "Lock onto an operator-designated subject and follow it at a distance and an angle (behind, side or lead) or orbit it, flown by the agent's pilot with obstacle avoidance. A flight Skill in the cockpit skill picker, a click-a-target Follow action, and a per-drone settings tab.",
       "category": null,
       "supported_boards": [
@@ -84,7 +84,7 @@
     {
       "id": "com.altnautica.mavlink-gimbal-v2",
       "name": "ADOS MAVLink Gimbal v2 Controller",
-      "version": "1.5.5",
+      "version": "1.6.0",
       "description": "MAVLink Gimbal v2 control: manual sliders, ROI lock-on-target, and an 'Aim at this target' action that keeps the gimbal on a vision-locked detection.",
       "category": null,
       "supported_boards": [
@@ -114,7 +114,7 @@
     {
       "id": "com.altnautica.navigation",
       "name": "ADOS Navigation",
-      "version": "1.0.3",
+      "version": "1.1.0",
       "description": "GNSS-denied navigation: optical flow, LiDAR SLAM and VIO poses, a live occupancy map, and the external-navigation bridge to the flight controller.",
       "category": null,
       "supported_boards": [
@@ -153,7 +153,7 @@
     {
       "id": "com.altnautica.reconstruct",
       "name": "ADOS Reconstruct",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "description": "Reconstruct captured sessions on a LAN compute node, and offload perception for drones without an accelerator.",
       "category": null,
       "supported_boards": [
@@ -188,7 +188,7 @@
     {
       "id": "com.altnautica.siyi-pod",
       "name": "ADOS SIYI Optical Pod",
-      "version": "0.6.5",
+      "version": "0.7.0",
       "description": "Native driver for the SIYI optical-pod line (A2 mini, A8 mini, ZR10, ZR30, ZT6, ZT30) with per-model capability negotiation: gimbal, zoom, focus, photo/record, thermal palette and gain, and a laser rangefinder with subject geolocation.",
       "category": null,
       "supported_boards": [
@@ -229,7 +229,7 @@
     {
       "id": "com.altnautica.thermal-flir-lepton-usb",
       "name": "ADOS Thermal Camera FLIR Lepton USB UVC",
-      "version": "1.4.5",
+      "version": "1.5.0",
       "description": "FLIR Lepton 3.5 radiometric thermal driver, palettes and spot-meter overlay for a PureThermal 2 USB UVC dongle. Capture requires a UVC backend supplied by the agent; without one the extension reports the camera as unavailable.",
       "category": null,
       "supported_boards": [
