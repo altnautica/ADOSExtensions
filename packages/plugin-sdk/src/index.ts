@@ -99,4 +99,33 @@ export {
   type ValidationResult,
 } from "./parameters";
 
+export {
+  evaluateCondition,
+  resolveScale,
+  invertScale,
+  VISUAL_ROLES,
+  PALETTE_RAMPS,
+  DIAGRAM_TONES,
+  DIAGRAM_WIDTH,
+  DIAGRAM_HEIGHT,
+  DIAGRAM_MAX_SHAPES,
+  type SettingValue,
+  type SettingValues,
+  type SettingCondition,
+  type SettingOption,
+  type SettingsPreset,
+  type SettingsVisual,
+  type BoundVisual,
+  type BoundVisualKind,
+  type LiveReading,
+  type StepsVisual,
+  type VisualStep,
+  type DiagramVisual,
+  type DiagramShape,
+  type DiagramNumber,
+  type DiagramScale,
+  type DiagramTone,
+  type PaletteRamp,
+} from "./settings";
+
 export { SampleClock, STALE_AFTER_MS, agentTimestampOf } from "./sample-clock";

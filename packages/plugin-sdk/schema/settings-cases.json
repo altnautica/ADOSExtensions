@@ -1,0 +1,41 @@
+{
+  "_comment": "Example cases for the settings panel helpers. The plugin SDK and Mission Control run the same file. An expected null stands for undefined.",
+  "evaluateCondition": [
+    { "name": "equals a string", "condition": { "key": "mode", "equals": "orbit" }, "values": { "mode": "orbit" }, "expected": true },
+    { "name": "equals does not coerce", "condition": { "key": "level", "equals": 1 }, "values": { "level": "1" }, "expected": false },
+    { "name": "equals fails without a value", "condition": { "key": "mode", "equals": "orbit" }, "values": {}, "expected": false },
+    { "name": "in", "condition": { "key": "mode", "in": ["orbit", "follow"] }, "values": { "mode": "follow" }, "expected": true },
+    { "name": "not in", "condition": { "key": "mode", "in": ["orbit", "follow"] }, "values": { "mode": "hold" }, "expected": false },
+    { "name": "not", "condition": { "key": "transport", "not": "udp" }, "values": { "transport": "serial" }, "expected": true },
+    { "name": "not holds without a value", "condition": { "key": "transport", "not": "udp" }, "values": {}, "expected": true },
+    { "name": "min and max together", "condition": { "key": "zoom", "min": 2, "max": 10 }, "values": { "zoom": 10 }, "expected": true },
+    { "name": "above max", "condition": { "key": "zoom", "min": 2, "max": 10 }, "values": { "zoom": 10.5 }, "expected": false },
+    { "name": "a range needs a number", "condition": { "key": "zoom", "min": 0 }, "values": {}, "expected": false },
+    { "name": "all", "condition": { "all": [{ "key": "a", "equals": true }, { "key": "b", "min": 1 }] }, "values": { "a": true, "b": 0 }, "expected": false },
+    { "name": "any", "condition": { "any": [{ "key": "a", "equals": true }, { "key": "b", "min": 1 }] }, "values": { "a": true, "b": 0 }, "expected": true },
+    { "name": "nested groups", "condition": { "all": [{ "any": [{ "key": "a", "equals": 1 }, { "key": "a", "equals": 2 }] }, { "key": "b", "not": false }] }, "values": { "a": 2, "b": true }, "expected": true },
+    { "name": "an empty group never holds", "condition": { "all": [] }, "values": {}, "expected": false }
+  ],
+  "defaultFor": [
+    { "name": "a declared default", "schema": { "type": "number", "minimum": 3, "maximum": 30, "default": 8 }, "expected": 8 },
+    { "name": "a declared false", "schema": { "type": "boolean", "default": false }, "expected": false },
+    { "name": "a number without one is not its minimum", "schema": { "type": "number", "minimum": 30, "maximum": 160 }, "expected": null },
+    { "name": "an enum without one is not its first value", "schema": { "type": "string", "enum": ["a", "b"] }, "expected": null },
+    { "name": "a switch without one is not off", "schema": { "type": "boolean" }, "expected": null },
+    { "name": "a string without one is not empty", "schema": { "type": "string" }, "expected": null }
+  ],
+  "resolveScale": [
+    { "name": "a constant", "number": 12, "values": {}, "expected": 12 },
+    { "name": "halfway", "number": { "param": "arm", "in": [0, 50], "out": [40, 360] }, "values": { "arm": 25 }, "expected": 200 },
+    { "name": "a falling map", "number": { "param": "arm", "in": [0, 10], "out": [280, 0] }, "values": { "arm": 5 }, "expected": 140 },
+    { "name": "past the end stays at the end", "number": { "param": "arm", "in": [0, 50], "out": [40, 360] }, "values": { "arm": 90 }, "expected": 360 },
+    { "name": "no value, no number", "number": { "param": "arm", "in": [0, 50], "out": [40, 360] }, "values": {}, "expected": null },
+    { "name": "a word is not a number", "number": { "param": "arm", "in": [0, 50], "out": [40, 360] }, "values": { "arm": "25" }, "expected": null },
+    { "name": "an empty input range", "number": { "param": "arm", "in": [5, 5], "out": [40, 360] }, "values": { "arm": 5 }, "expected": 40 }
+  ],
+  "invertScale": [
+    { "name": "halfway", "scale": { "param": "arm", "in": [0, 50], "out": [40, 360] }, "at": 200, "expected": 25 },
+    { "name": "a falling map", "scale": { "param": "arm", "in": [0, 10], "out": [280, 0] }, "at": 70, "expected": 7.5 },
+    { "name": "past the end stays at the end", "scale": { "param": "arm", "in": [0, 50], "out": [40, 360] }, "at": 4000, "expected": 50 }
+  ]
+}

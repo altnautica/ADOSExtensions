@@ -123,7 +123,7 @@ import { validateValue, clampValue, defaultFor } from "@altnautica/plugin-sdk";
 const schema = { type: "number", minimum: 3, maximum: 30, step: 0.5 } as const;
 validateValue(schema, 8); // { ok: true }
 clampValue(schema, 99); // 30
-defaultFor(schema); // 3 (no declared default -> the minimum)
+defaultFor(schema); // undefined (the schema declares no default)
 ```
 
 ## Testing

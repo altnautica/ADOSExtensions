@@ -7,6 +7,18 @@ All notable changes to `@altnautica/plugin-sdk`.
 - Breaking: `ctx.records` / `host.records` and the `PluginRecord`,
   `PluginRecordListOptions` and `PluginRecordsApi` types are removed, with
   the `cloud.records` capability.
+- Settings sections: `gcs.contributes.settings[]` takes a description, icon,
+  folded state, presets and a drawing (nine built-in kinds and `diagram`).
+  `ui` gains `unit`, `options`, `unset`, `apply`, `enabled_if`,
+  `disabled_reason`, `order_with` and `confirm`, the widgets `segmented`,
+  `cards`, `angle` and `palette`, and conditions with `in`, `not`, `min`,
+  `max`, `all` and `any`. `evaluateCondition`, `resolveScale` and
+  `invertScale` are exported, with example cases in
+  `schema/settings-cases.json`.
+- `ParameterWidget` lists `bitmask` and `camera`, which the host already drew.
+- Breaking: `defaultFor` returns `undefined` when the schema declares no
+  default. It used to return the minimum, the first enum value, `false` or an
+  empty string, which showed a value the plugin was not using.
 
 ## 2.0.0
 

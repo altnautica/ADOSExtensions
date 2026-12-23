@@ -18,6 +18,7 @@
  */
 
 import type { GcsContributes, McpTool, NodeSurface } from "./manifest.generated";
+import type { SettingCondition, SettingOption, SettingsPreset, SettingsVisual } from "./settings";
 import type { PluginSlotName } from "./slots.generated";
 
 export type * from "./manifest.generated";
@@ -57,8 +58,8 @@ export interface ParameterSchema {
 
 /**
  * The control a parameter renders as. Inferred from `schema.type` when the
- * manifest omits it; `range`/`model`/`model_upload`/`group` are always
- * explicit. A `model` widget renders the vision-model picker; pair it with
+ * manifest omits it; every widget past `string` is always explicit. A `model`
+ * widget renders the vision-model picker; pair it with
  * `binding: "engine.detector"` and `ui.task` to filter the catalog.
  */
 export type ParameterWidget =
@@ -67,6 +68,18 @@ export type ParameterWidget =
   | "boolean"
   | "enum"
   | "string"
+  /** Two to four short options side by side. */
+  | "segmented"
+  /** Options with a description each. */
+  | "cards"
+  /** A dial, for a number in degrees. */
+  | "angle"
+  /** Named colour ramps. */
+  | "palette"
+  /** An integer whose bits are named by `ui.bits`. */
+  | "bitmask"
+  /** A camera of the node, or "auto". */
+  | "camera"
   | "model"
   | "model_upload"
   | "group";
@@ -88,18 +101,42 @@ export interface ParameterUi {
   widget?: ParameterWidget;
   /** i18n key or literal label. */
   label?: string;
-  /** Section grouping in the rendered panel. */
+  /** Id of the `settings[]` section this control sits in. */
   group?: string;
   /** Helper/description text. */
   help?: string;
-  /** Conditional reveal: show this control only when another parameter's
-   * committed value equals `equals`. */
-  visible_if?: { key: string; equals: string | number | boolean };
+  /** Shown in the control. `m` and `m/s` follow the operator's unit setting. */
+  unit?: string;
+  /** The choices of an enum or a small integer range, in order. */
+  options?: readonly SettingOption[];
+  /** What applies while nothing is stored and the schema has no default, e.g.
+   * "Use what the camera reports" (i18n key or literal). */
+  unset?: string;
+  /** `save` (default): the change waits for Save. `live`: written on release,
+   * for a control such as zoom. */
+  apply?: "save" | "live";
+  /** Show this control only while the condition holds. */
+  visible_if?: SettingCondition;
+  /** Allow changes only while the condition holds. */
+  enabled_if?: SettingCondition;
+  /** Why the control cannot be used (i18n key or literal). */
+  disabled_reason?: string;
+  /** Keeps a pair in order: this value stays below, or above, another
+   * parameter's. */
+  order_with?: { below: string } | { above: string };
+  /** Asked before the value is written (i18n key or literal). A switch asks
+   * only when it is turned on. */
+  confirm?: string;
   /** Model-widget filter — the vision task a `model`/`model_upload` picker
    * lists, e.g. "detection" | "reid" | "depth". */
   task?: string;
   /** Sort hint within a group. */
   order?: number;
+  /** Bit names of the `bitmask` widget. */
+  bits?: readonly { bit: number; label: string }[];
+  /** Roster purpose (e.g. "detect") whose cameras the `camera` widget lists
+   * first. */
+  purpose?: string;
 }
 
 /**
@@ -152,18 +189,27 @@ export interface PluginTabContribution {
 
 /**
  * One `gcs.contributes.settings[]` entry: a section in the plugin's settings
- * panel holding native declarative parameters.
+ * panel. A parameter joins it through `ui.group`.
  */
 export interface PluginSettingsContribution {
   /** Stable id within the plugin. */
   id: string;
   /** Section heading (i18n key or literal). */
   title?: string;
+  /** One line under the heading (i18n key or literal). */
+  description?: string;
   /** lucide-react icon hint. */
   icon?: string;
   /** Sort hint among sections. */
   order?: number;
-  /** Native declarative parameters rendered in this section. */
+  /** Start folded, with a count of the settings that differ from default. */
+  collapsed?: boolean;
+  /** Drawing beside the controls. */
+  visual?: SettingsVisual;
+  /** Values an operator can stage with one press. */
+  presets?: readonly SettingsPreset[];
+  /** Parameters declared in place. They join `parameters[]`, where a key
+   * already declared wins. */
   parameters?: PluginParameterContribution[];
 }
 

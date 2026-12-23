@@ -30,6 +30,12 @@ const WIDGETS: ReadonlySet<string> = new Set([
   "boolean",
   "enum",
   "string",
+  "segmented",
+  "cards",
+  "angle",
+  "palette",
+  "bitmask",
+  "camera",
   "model",
   "model_upload",
   "group",
@@ -118,7 +124,8 @@ export function clampValue(
     if (isFiniteNumber(schema.maximum)) v = Math.min(v, schema.maximum);
     if (isFiniteNumber(schema.step) && schema.step > 0) {
       const base = isFiniteNumber(schema.minimum) ? schema.minimum : 0;
-      v = base + Math.round((v - base) / schema.step) * schema.step;
+      // Twelve digits hold every step; the rest is addition noise.
+      v = Number((base + Math.round((v - base) / schema.step) * schema.step).toPrecision(12));
       if (isFiniteNumber(schema.minimum)) v = Math.max(v, schema.minimum);
       if (isFiniteNumber(schema.maximum)) v = Math.min(v, schema.maximum);
     }
@@ -157,22 +164,12 @@ export function resolveBinding(
     : "plugin.config";
 }
 
-/** The schema's declared default, or a type-appropriate empty default. */
+/** The schema's declared default. `undefined` when it declares none: the
+ * plugin then decides for itself, and no value may be shown as its default. */
 export function defaultFor(
   schema: ParameterSchema,
-): string | number | boolean {
-  if (schema.default !== undefined) return schema.default;
-  if (schema.enum && schema.enum.length > 0) return schema.enum[0]!;
-  switch (schema.type) {
-    case "boolean":
-      return false;
-    case "number":
-    case "integer":
-      return isFiniteNumber(schema.minimum) ? schema.minimum : 0;
-    case "string":
-    default:
-      return "";
-  }
+): string | number | boolean | undefined {
+  return schema.default;
 }
 
 export const PARAMETER_WIDGETS = WIDGETS;

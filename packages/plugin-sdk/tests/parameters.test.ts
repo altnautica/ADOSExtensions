@@ -3,7 +3,6 @@ import { describe, it, expect } from "vitest";
 import {
   clampValue,
   contributesModel,
-  defaultFor,
   inferWidget,
   resolveBinding,
   validateValue,
@@ -98,18 +97,6 @@ describe("resolveBinding", () => {
         binding: "bogus" as unknown as PluginParameterContribution["binding"],
       }),
     ).toBe("plugin.config");
-  });
-});
-
-describe("defaultFor", () => {
-  it("prefers the declared default, then enum head, then a type empty", () => {
-    expect(defaultFor({ type: "number", default: 8 })).toBe(8);
-    expect(defaultFor({ type: "string", enum: ["uvc-0", "uvc-1"] })).toBe(
-      "uvc-0",
-    );
-    expect(defaultFor({ type: "boolean" })).toBe(false);
-    expect(defaultFor({ type: "number", minimum: 2 })).toBe(2);
-    expect(defaultFor({ type: "string" })).toBe("");
   });
 });
 
