@@ -3,7 +3,7 @@
 All notable changes to the Navigation extension (Vision Navigation before
 1.0.0).
 
-## [1.1.0]
+## [1.1.0] - 2026-12-23
 
 ### Changed
 
