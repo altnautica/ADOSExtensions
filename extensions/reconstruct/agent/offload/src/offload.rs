@@ -25,16 +25,15 @@
 //! advert (see [`ados_mapping_transport::compute_node`]), reached by its LAN job-API address.
 //! The drone presents the credential that node issued it; discovery prefers a
 //! workstation that issued one. The RTSP URL handed to the node is the drone's
-//! LAN egress IP (never `localhost`: the node pulls the feed).
+//! LAN egress IP (never `localhost`: the node pulls the feed), with the feed's
+//! password beside it. Only a paired drone has one, so a drone that is not
+//! paired offloads to a node on its own machine alone.
 
-use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ados_mapping_transport::{
-    run_offload_orchestrator, CameraGeometry, NodeEndpoint, OrchestratorConfig,
-};
+use ados_mapping_transport::{run_offload_orchestrator, NodeEndpoint, OrchestratorConfig};
 use ados_sdk::OffloadAdvertisement;
 use tokio::sync::{watch, Notify};
 use tokio::task::JoinHandle;
@@ -46,6 +45,7 @@ use ados_mapping_transport::host::{config_json, config_string, node_info, Host};
 use crate::{CAMERA_KEY, ENABLED_KEY};
 use ados_mapping_transport::sdk::SdkDetectionPublisher;
 use ados_protocol::node_info::NodeInfo;
+use ados_protocol::rtsp_read::RtspReadKey;
 
 /// The reconcile cadence, which is also the re-advertise cadence: comfortably
 /// under the host's 20 s offload-link staleness window.
@@ -55,10 +55,8 @@ const SEARCH_BACKOFF: Duration = Duration::from_secs(15);
 /// The RTSP port + main path the drone's encoder publishes to.
 const RTSP_PORT: u16 = 8554;
 const RTSP_PATH: &str = "main";
-/// The camera the offloaded detections are attributed to (the drone's primary).
-const CAMERA_ID: &str = "front";
-/// The id the vision engine gives the primary camera it does not capture
-/// itself (its tap on the `main` leg the offload session streams).
+/// The camera the offloaded detections are attributed to unless the operator
+/// names another: the primary camera, whose `main` leg the session streams.
 const MAIN_LEG_CAMERA: &str = "main";
 /// The fixed frame size the node decodes the feed at (the node scales the
 /// camera's own size to it).
@@ -87,6 +85,8 @@ struct Target {
     node_device_id: Option<String>,
     credential: Option<String>,
     rtsp_url: String,
+    /// The node runs on this machine, where the feed takes no password.
+    on_box: bool,
 }
 
 /// The operator's `reconstruct.offload.enabled` setting.
@@ -129,6 +129,12 @@ fn wants_offload(mode: OffloadMode, info: Option<&NodeInfo>) -> bool {
         OffloadMode::On => true,
         OffloadMode::Auto => !info.board.as_ref().is_some_and(|b| b.has_npu),
     }
+}
+
+/// Whether a compute node can read this drone's feed: one on this machine
+/// always, one on another machine with the password a paired drone has.
+fn node_can_read(on_box: bool, key: Option<&RtspReadKey>) -> bool {
+    on_box || key.is_some()
 }
 
 /// The drone's egress IP toward `host:port`: the source address a connection to
@@ -174,9 +180,6 @@ impl Reconciler {
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut running: Option<RunningSession> = None;
         let mut last_search: Option<Instant> = None;
-        // The geometry of the camera the `main` leg streams, from its frame
-        // descriptors, applied only while a session runs.
-        let mut geometry = MainLegGeometry::new();
 
         loop {
             tokio::select! {
@@ -193,7 +196,6 @@ impl Reconciler {
                     tracing::info!(target = %sess.target, "offload session ended");
                 }
                 self.advertise(None).await;
-                geometry.stop();
             }
             let mode = OffloadMode::parse(&config_json(self.host.as_ref(), ENABLED_KEY).await);
             let info = node_info(self.host.as_ref()).await;
@@ -210,7 +212,6 @@ impl Reconciler {
                     // while the orchestrator is still submitting / opening the
                     // WebSocket and not yet parked on the cancel.
                     sess.cancel.notify_one();
-                    geometry.stop();
                     self.advertise(None).await;
                 }
                 continue;
@@ -222,28 +223,22 @@ impl Reconciler {
             let Some(target) = self.resolve_target().await else {
                 continue;
             };
+            let rtsp_key = info.as_ref().and_then(|i| i.camera.rtsp_read.clone());
+            if !node_can_read(target.on_box, rtsp_key.as_ref()) {
+                tracing::warn!(target = %target.target, "offload reconciler: this drone is not paired, so another machine cannot read its video; pair it to offload");
+                continue;
+            }
+            let named = config_string(self.host.as_ref(), CAMERA_KEY).await;
             let cfg = OrchestratorConfig::vision_only(
                 format!("offload-{}", self.agent_id),
-                CAMERA_ID,
+                main_leg_camera(named.as_deref()),
                 target.rtsp_url,
                 FRAME_WIDTH,
                 FRAME_HEIGHT,
                 TARGET_BUDGET_MS,
                 Arc::new(SdkDetectionPublisher::new(self.host.clone())),
-            );
-            let primary = config_string(self.host.as_ref(), CAMERA_KEY)
-                .await
-                .filter(|c| c != "auto");
-            let cameras = main_leg_cameras(primary.as_deref());
-            let cfg = match geometry.start(self.host.as_ref(), cameras).await {
-                Some(rx) => cfg.with_camera_geometry(rx),
-                None => {
-                    tracing::warn!(
-                        "offload: no frame descriptors for the main leg's camera; batches carry no geometry"
-                    );
-                    cfg
-                }
-            };
+            )
+            .with_rtsp_key(rtsp_key);
             let endpoint = NodeEndpoint {
                 base_url: target.base_url,
                 credential: target.credential,
@@ -272,7 +267,6 @@ impl Reconciler {
 
         if let Some(sess) = running.take() {
             sess.cancel.notify_one();
-            geometry.stop();
             self.advertise(None).await;
         }
     }
@@ -304,6 +298,7 @@ impl Reconciler {
             node_device_id: node.device_id,
             credential,
             rtsp_url: format!("rtsp://{local_ip}:{RTSP_PORT}/{RTSP_PATH}"),
+            on_box: local_ip.is_loopback(),
         })
     }
 
@@ -326,129 +321,14 @@ impl Reconciler {
     }
 }
 
-/// The cameras whose frames are the `main` leg the offload session streams,
-/// best first: the vision engine's tap on `main` (a primary it does not
-/// capture), then the primary camera `reconstruct.offload.camera` names (the
-/// id the vision engine captures it under). Nothing else is a candidate:
-/// another camera's geometry (a down camera, say) would mis-place every
-/// detection.
-fn main_leg_cameras(primary: Option<&str>) -> Vec<String> {
-    let mut out = vec![MAIN_LEG_CAMERA.to_string()];
-    if let Some(id) = primary.map(str::trim) {
-        if !id.is_empty() && id != MAIN_LEG_CAMERA {
-            out.push(id.to_string());
-        }
-    }
-    out
-}
-
-/// What the descriptor callbacks share.
-struct LegState {
-    /// A session runs: descriptors apply. Off, the callbacks drop them.
-    active: bool,
-    /// The current candidates, best first ([`main_leg_cameras`]).
-    order: Vec<String>,
-    /// The newest geometry each camera's frames carried this session.
-    latest: HashMap<String, CameraGeometry>,
-    tx: watch::Sender<CameraGeometry>,
-}
-
-impl LegState {
-    /// Publish the best candidate's geometry, or none.
-    fn publish(&mut self) {
-        let g = self
-            .order
-            .iter()
-            .find_map(|c| {
-                self.latest
-                    .get(c)
-                    .filter(|g| **g != CameraGeometry::default())
-            })
-            .copied()
-            .unwrap_or_default();
-        self.tx.send_if_modified(|cur| {
-            let changed = *cur != g;
-            *cur = g;
-            changed
-        });
-    }
-}
-
-/// The geometry (roster field of view and mount pitch) of the camera the
-/// `main` leg streams, from the vision engine's frame descriptors.
-///
-/// Each candidate camera is subscribed once, after which the host forwards
-/// its descriptors for the connection's life: the agent has no
-/// `vision.unsubscribe_frames` route, so stopping a session cannot release
-/// the IPC stream. Between sessions the callbacks drop every descriptor and
-/// the receiver reads no geometry.
-struct MainLegGeometry {
-    state: Arc<parking_lot::Mutex<LegState>>,
-    subscribed: HashSet<String>,
-}
-
-impl MainLegGeometry {
-    fn new() -> Self {
-        let (tx, _) = watch::channel(CameraGeometry::default());
-        Self {
-            state: Arc::new(parking_lot::Mutex::new(LegState {
-                active: false,
-                order: Vec::new(),
-                latest: HashMap::new(),
-                tx,
-            })),
-            subscribed: HashSet::new(),
-        }
-    }
-
-    /// Start applying descriptors for a session over `cameras` (best
-    /// first), subscribing any not yet subscribed. `None` when no candidate
-    /// has a subscription.
-    async fn start(
-        &mut self,
-        host: &dyn Host,
-        cameras: Vec<String>,
-    ) -> Option<watch::Receiver<CameraGeometry>> {
-        for camera in &cameras {
-            if self.subscribed.contains(camera) {
-                continue;
-            }
-            let state = self.state.clone();
-            let id = camera.clone();
-            let callback = Arc::new(move |d: ados_protocol::framebus::FrameDescriptor| {
-                let mut s = state.lock();
-                // The gate: no session, no geometry (see the type's doc).
-                if !s.active {
-                    return;
-                }
-                s.latest.insert(id.clone(), CameraGeometry::of_frame(&d));
-                s.publish();
-            });
-            match host.subscribe_frame_descriptors(camera, callback).await {
-                Ok(()) => {
-                    self.subscribed.insert(camera.clone());
-                }
-                Err(e) => {
-                    tracing::debug!(camera = %camera, error = %e, "offload: no frame descriptors")
-                }
-            }
-        }
-        let mut s = self.state.lock();
-        s.active = true;
-        s.order = cameras;
-        s.latest.clear();
-        s.publish();
-        let any = s.order.iter().any(|c| self.subscribed.contains(c));
-        any.then(|| s.tx.subscribe())
-    }
-
-    /// Stop applying descriptors: the session ended.
-    fn stop(&self) {
-        let mut s = self.state.lock();
-        s.active = false;
-        s.latest.clear();
-        s.publish();
-    }
+/// The camera the offloaded detections are of: the primary one, under the id
+/// the vision engine captures it as when `reconstruct.offload_camera` names it.
+/// The engine reads where that camera points when it takes a batch.
+fn main_leg_camera(named: Option<&str>) -> &str {
+    named
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && *id != "auto")
+        .unwrap_or(MAIN_LEG_CAMERA)
 }
 
 #[cfg(test)]
@@ -501,137 +381,19 @@ mod tests {
         assert!(local_ip_towards("not a host", 80).is_err());
     }
 
-    fn frame(camera: &str, hfov: f32, pitch: f32) -> ados_protocol::framebus::FrameDescriptor {
-        use ados_protocol::framebus::{
-            FrameDescriptor, FrameFormat, FRAMEBUS_DESCRIPTOR_VERSION, TIMEBASE_HOST,
-        };
-        FrameDescriptor {
-            v: FRAMEBUS_DESCRIPTOR_VERSION,
-            camera_id: camera.into(),
-            frame_id: 1,
-            ts_ns: 0,
-            ts_sensor_ns: None,
-            exposure_ns: None,
-            trigger_seq: None,
-            timebase: TIMEBASE_HOST,
-            width: 1280,
-            height: 720,
-            format: FrameFormat::Rgb24,
-            shm_name: format!("ados-vision-{camera}"),
-            slot: 0,
-            seq: 1,
-            byte_len: 0,
-            hfov_deg: Some(hfov),
-            mount_pitch_deg: Some(pitch),
-        }
-    }
-
-    fn geo(hfov: f32, pitch: f32) -> CameraGeometry {
-        CameraGeometry {
-            hfov_deg: Some(hfov),
-            mount_pitch_deg: Some(pitch),
-        }
-    }
-
-    /// Deliver `d` to every callback subscribed for its camera.
-    fn deliver(host: &FakeHost, d: ados_protocol::framebus::FrameDescriptor) {
-        let cbs = host.descriptor_callbacks.lock().clone();
-        for (camera, cb) in cbs {
-            if camera == d.camera_id {
-                cb(d.clone());
-            }
-        }
-    }
-
-    fn subscribed(host: &FakeHost) -> Vec<String> {
-        host.descriptor_callbacks
-            .lock()
-            .iter()
-            .map(|(c, _)| c.clone())
-            .collect()
+    #[test]
+    fn another_machine_reads_a_paired_drones_feed_alone() {
+        let key = RtspReadKey::derive("pairing-key");
+        assert!(node_can_read(false, Some(&key)));
+        assert!(!node_can_read(false, None));
+        assert!(node_can_read(true, None));
     }
 
     #[test]
-    fn the_main_leg_is_the_tap_then_the_configured_primary() {
-        assert_eq!(main_leg_cameras(None), vec!["main"]);
-        assert_eq!(main_leg_cameras(Some(" nose ")), vec!["main", "nose"]);
-        assert_eq!(main_leg_cameras(Some("")), vec!["main"]);
-        assert_eq!(main_leg_cameras(Some("main")), vec!["main"]);
-    }
-
-    #[tokio::test]
-    async fn the_main_tap_sets_the_batch_geometry() {
-        let host = FakeHost::new();
-        let mut g = MainLegGeometry::new();
-        let rx = g
-            .start(host.as_ref(), main_leg_cameras(None))
-            .await
-            .unwrap();
-        assert_eq!(subscribed(&host), vec!["main"]);
-        assert_eq!(*rx.borrow(), CameraGeometry::default());
-        deliver(&host, frame("main", 87.0, -15.0));
-        assert_eq!(*rx.borrow(), geo(87.0, -15.0));
-    }
-
-    #[tokio::test]
-    async fn a_primary_captured_under_another_id_sets_it_and_the_tap_wins() {
-        let host = FakeHost::new();
-        let mut g = MainLegGeometry::new();
-        let rx = g
-            .start(host.as_ref(), main_leg_cameras(Some("nose")))
-            .await
-            .unwrap();
-        assert_eq!(subscribed(&host), vec!["main", "nose"]);
-        deliver(&host, frame("nose", 70.0, -30.0));
-        assert_eq!(*rx.borrow(), geo(70.0, -30.0));
-        deliver(&host, frame("main", 87.0, -15.0));
-        assert_eq!(
-            *rx.borrow(),
-            geo(87.0, -15.0),
-            "the main leg's own tap is preferred"
-        );
-    }
-
-    #[tokio::test]
-    async fn an_unconfigured_front_camera_never_sets_the_geometry() {
-        let host = FakeHost::new();
-        let mut g = MainLegGeometry::new();
-        let rx = g
-            .start(host.as_ref(), main_leg_cameras(None))
-            .await
-            .unwrap();
-        assert!(!subscribed(&host).contains(&"front".to_string()));
-        deliver(&host, frame("front", 120.0, -90.0));
-        assert_eq!(*rx.borrow(), CameraGeometry::default());
-    }
-
-    #[tokio::test]
-    async fn descriptors_stop_applying_when_the_session_stops_and_a_refusal_registers_nothing() {
-        let host = FakeHost::new();
-        *host.frames_refused.lock() = true;
-        let mut g = MainLegGeometry::new();
-        assert!(g.start(host.as_ref(), vec!["main".into()]).await.is_none());
-        assert!(
-            subscribed(&host).is_empty(),
-            "a refused subscription leaves no callback"
-        );
-        *host.frames_refused.lock() = false;
-        let rx = g.start(host.as_ref(), vec!["main".into()]).await.unwrap();
-        let rx2 = g.start(host.as_ref(), vec!["main".into()]).await.unwrap();
-        assert_eq!(
-            subscribed(&host),
-            vec!["main"],
-            "one subscription for the process"
-        );
-        deliver(&host, frame("main", 87.0, -15.0));
-        assert_eq!(*rx.borrow(), geo(87.0, -15.0));
-        g.stop();
-        assert_eq!(*rx2.borrow(), CameraGeometry::default());
-        deliver(&host, frame("main", 60.0, 0.0));
-        assert_eq!(
-            *rx2.borrow(),
-            CameraGeometry::default(),
-            "no session, no geometry"
-        );
+    fn detections_are_of_the_main_leg_unless_the_primary_is_captured_under_a_name() {
+        for unset in [None, Some(""), Some("  "), Some("auto")] {
+            assert_eq!(main_leg_camera(unset), "main");
+        }
+        assert_eq!(main_leg_camera(Some(" nose ")), "nose");
     }
 }

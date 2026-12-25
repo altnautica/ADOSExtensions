@@ -34,6 +34,7 @@ fn spec(id: &str) -> SessionSpec {
         camera_id: "front".into(),
         width: 64,
         height: 48,
+        rtsp_key: None,
     }
 }
 

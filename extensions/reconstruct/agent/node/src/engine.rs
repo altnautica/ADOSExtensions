@@ -4,10 +4,12 @@
 //! REST job API, mDNS pairing, and the real heartbeat transport wrap this; the
 //! engine itself does no I/O so it stays testable.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use ados_mapping_protocol::compute::ComputeHeartbeat;
+use ados_protocol::rtsp_read::RtspReadKey;
 
 use crate::recon::{ProcessRunner, ToolRunner};
 use crate::{Cluster, ComputeError, ComputeJobState, JobOutcome, Scheduler};
@@ -23,6 +25,9 @@ pub struct Engine {
     session_counter: Option<Arc<AtomicU32>>,
     /// How staged jobs run their tools (the pinned tool set by default).
     runner: Arc<dyn ToolRunner>,
+    /// The feed password of each submitted streaming session, by job id, from
+    /// its submit until the worker starts it. In memory only.
+    rtsp_keys: HashMap<String, RtspReadKey>,
 }
 
 impl Engine {
@@ -35,7 +40,18 @@ impl Engine {
             workers,
             session_counter: None,
             runner: Arc::new(ProcessRunner::default()),
+            rtsp_keys: HashMap::new(),
         }
+    }
+
+    /// Hold the feed password submitted with `job_id`.
+    pub fn hold_rtsp_key(&mut self, job_id: &str, key: RtspReadKey) {
+        self.rtsp_keys.insert(job_id.to_string(), key);
+    }
+
+    /// Take the feed password submitted with `job_id`.
+    pub fn take_rtsp_key(&mut self, job_id: &str) -> Option<RtspReadKey> {
+        self.rtsp_keys.remove(job_id)
     }
 
     /// Replace the tool runner (the stand-in runner in tests).

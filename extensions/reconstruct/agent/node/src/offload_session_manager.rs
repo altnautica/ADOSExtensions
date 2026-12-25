@@ -37,6 +37,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use ados_protocol::rtsp_read::RtspReadKey;
 use serde::Deserialize;
 use tokio::sync::{mpsc, Notify};
 
@@ -73,6 +74,8 @@ fn default_height() -> u32 {
 /// `id` is the session id (the WS path + the batch tag), `rtsp_url` is the drone's
 /// live feed the node pulls (e.g. `rtsp://drone.local:8554/main`), `camera_id`
 /// tags each detection, and `width`/`height` size the decoded RGB24 frames.
+/// The submit's `rtsp_key`, the password of the drone's feed, is taken out of
+/// the params before they are stored and set here by the worker.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct SessionSpec {
     pub id: String,
@@ -82,6 +85,8 @@ pub struct SessionSpec {
     pub width: u32,
     #[serde(default = "default_height")]
     pub height: u32,
+    #[serde(skip)]
+    pub rtsp_key: Option<RtspReadKey>,
 }
 
 impl SessionSpec {
@@ -175,8 +180,12 @@ impl OffloadSessionManager {
             spec.width,
             spec.height,
         );
+        let key = spec.rtsp_key.clone();
         // A fresh RTSP stream per (re)start: a supervised restart re-spawns ffmpeg.
-        let factory = move || Some(RtspFrameStream::new(cam.clone(), url.clone(), w, h));
+        let factory = move || {
+            let stream = RtspFrameStream::new(cam.clone(), url.clone(), w, h);
+            Some(stream.with_key(key.clone()))
+        };
         self.start_with_factory(spec, factory).await;
     }
 

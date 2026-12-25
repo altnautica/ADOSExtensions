@@ -25,9 +25,10 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use ados_mapping_protocol::offload::{Detection, FrameRef, OffloadDetectionBatch};
+use ados_protocol::rtsp_read::{RtspReadKey, RTSP_READ_USER};
 use anyhow::{anyhow, Result};
 use std::sync::Arc;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 
 use crate::offload::Detector;
@@ -493,9 +494,11 @@ fn now_ms() -> i64 {
 
 /// Pulls decoded RGB24 frames from a drone's RTSP feed via `ffmpeg`.
 ///
-/// Spawns `ffmpeg -rtsp_transport tcp -flags low_delay -i <url> -vf scale=W:H
-/// -pix_fmt rgb24 -f rawvideo -` and reads fixed-size frames off its stdout.
-/// The scale filter pins every decoded frame to the session's `width` x
+/// Spawns `ffmpeg -flags low_delay -f concat -i pipe:0 -vf scale=W:H -pix_fmt
+/// rgb24 -f rawvideo -` and reads fixed-size frames off its stdout. The feed's
+/// URL goes in over stdin as a one-entry input list, because it carries the
+/// feed's password and any user of this machine can read a process's command
+/// line. The scale filter pins every decoded frame to the session's `width` x
 /// `height`, so each frame is exactly `width * height * 3` bytes whatever
 /// resolution the drone's camera actually streams — the same fixed-frame read
 /// the local capture source uses. The real cross-host transport for the
@@ -503,6 +506,7 @@ fn now_ms() -> i64 {
 pub struct RtspFrameStream {
     camera_id: String,
     url: String,
+    key: Option<RtspReadKey>,
     width: u32,
     height: u32,
     frame_bytes: usize,
@@ -521,6 +525,7 @@ impl RtspFrameStream {
         Self {
             camera_id: camera_id.into(),
             url: url.into(),
+            key: None,
             width,
             height,
             frame_bytes: width as usize * height as usize * 3,
@@ -528,23 +533,35 @@ impl RtspFrameStream {
         }
     }
 
-    /// The `ffmpeg` argv: pull the RTSP feed, scale it to the frame size the
-    /// reader expects, and emit raw RGB24 on stdout.
+    /// Sign in to the feed with `key`, which a drone asks of every reader on
+    /// another machine.
+    pub fn with_key(mut self, key: Option<RtspReadKey>) -> Self {
+        self.key = key;
+        self
+    }
+
+    /// The `ffmpeg` argv: read the input list on stdin, scale the feed to the
+    /// frame size the reader expects, and emit raw RGB24 on stdout.
     fn ffmpeg_args(&self) -> Vec<String> {
         let scale = format!("scale={}:{}", self.width, self.height);
         [
             "-hide_banner",
             "-loglevel",
             "error",
-            "-rtsp_transport",
-            "tcp",
             // Decoder low-delay so a frame is emitted as soon as it decodes
             // rather than waiting to fill a reorder window. (No `-fflags
             // nobuffer` — it triggers early-EOF reconnect churn on this source.)
             "-flags",
             "low_delay",
+            // The list may name an RTSP feed and nothing else.
+            "-protocol_whitelist",
+            "pipe,rtsp,rtp,tcp",
+            "-safe",
+            "0",
+            "-f",
+            "concat",
             "-i",
-            &self.url,
+            "pipe:0",
             "-vf",
             &scale,
             "-pix_fmt",
@@ -558,20 +575,44 @@ impl RtspFrameStream {
         .collect()
     }
 
-    fn spawn(&self) -> Result<Child> {
-        let child = Command::new("ffmpeg")
+    /// The input list naming the feed, with its credentials when it has any.
+    /// An error for a URL that is not one RTSP address on one line.
+    fn input_list(&self) -> Result<String> {
+        let address = self
+            .url
+            .strip_prefix("rtsp://")
+            .filter(|a| !a.chars().any(|c| c.is_control() || c == '\'' || c == '\\'))
+            .ok_or_else(|| anyhow!("the offload feed is not an RTSP URL"))?;
+        let login = match &self.key {
+            Some(key) => format!("{RTSP_READ_USER}:{}@", key.secret()),
+            None => String::new(),
+        };
+        Ok(format!(
+            "ffconcat version 1.0\nfile 'rtsp://{login}{address}'\noption rtsp_transport tcp\n"
+        ))
+    }
+
+    async fn spawn(&self) -> Result<Child> {
+        let list = self.input_list()?;
+        let mut child = Command::new("ffmpeg")
             .args(self.ffmpeg_args())
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true)
             .spawn()?;
+        // Dropped once written, so ffmpeg reads the end of the list.
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| anyhow!("ffmpeg rtsp child has no stdin"))?;
+        stdin.write_all(list.as_bytes()).await?;
         Ok(child)
     }
 
     async fn ensure_spawned(&mut self) -> Result<()> {
         if self.child.is_none() {
-            self.child = Some(self.spawn()?);
+            self.child = Some(self.spawn().await?);
         }
         Ok(())
     }
@@ -1030,16 +1071,45 @@ mod tests {
             let i = args.iter().position(|a| a == flag).unwrap();
             args[i + 1].as_str()
         };
-        assert_eq!(at("-i"), "rtsp://drone.local:8554/main");
+        assert_eq!(at("-i"), "pipe:0");
         // The output is pinned to the size the reader decodes as, so the fixed
         // `width * height * 3` read holds whatever the camera streams.
         assert_eq!(at("-vf"), "scale=640:480");
         assert_eq!(s.frame_bytes, 640 * 480 * 3);
         assert_eq!(at("-pix_fmt"), "rgb24");
-        assert_eq!(at("-f"), "rawvideo");
+        assert_eq!(&args[args.len() - 3..], ["-f", "rawvideo", "-"]);
         // The filter is an output option: after the input, before the sink.
         let pos = |a: &str| args.iter().position(|x| x == a).unwrap();
         assert!(pos("-i") < pos("-vf"));
-        assert_eq!(args.last().map(String::as_str), Some("-"));
+    }
+
+    #[test]
+    fn the_feed_password_goes_in_the_input_list_and_never_on_the_command_line() {
+        let key = RtspReadKey::derive("pairing-key");
+        let url = "rtsp://drone.local:8554/main";
+        let stream = RtspFrameStream::new("front", url, 640, 480).with_key(Some(key.clone()));
+        assert_eq!(
+            stream.input_list().unwrap(),
+            format!(
+                "ffconcat version 1.0\nfile 'rtsp://viewer:{}@drone.local:8554/main'\n\
+                 option rtsp_transport tcp\n",
+                key.secret()
+            )
+        );
+        let argv = stream.ffmpeg_args().join(" ");
+        assert!(!argv.contains(key.secret()), "{argv}");
+
+        // A feed on this machine takes no password.
+        let list = RtspFrameStream::new("front", url, 640, 480).input_list();
+        assert!(list
+            .unwrap()
+            .contains("file 'rtsp://drone.local:8554/main'"));
+        // The URL comes from another node: it cannot name a local file or add
+        // a line to the list.
+        for hostile in ["/etc/passwd", "rtsp://d/main'\nfile '/etc/passwd"] {
+            assert!(RtspFrameStream::new("front", hostile, 640, 480)
+                .input_list()
+                .is_err());
+        }
     }
 }

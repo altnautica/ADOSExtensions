@@ -36,7 +36,8 @@ pub(super) async fn worker_loop(
                 // session (the node pulls the drone's RTSP feed -> detector ->
                 // broadcaster -> the WS the drone subscribes to) and finalize the
                 // job as accepted. The one-shot per-frame path below is unchanged.
-                if let Some(spec) = SessionSpec::from_job_params(&job.params) {
+                if let Some(mut spec) = SessionSpec::from_job_params(&job.params) {
+                    spec.rtsp_key = state.lock().await.take_rtsp_key(&job.id);
                     let session_id = spec.id.clone();
                     sessions.start(spec).await;
                     let outcome = {

@@ -13,6 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use ados_mapping_protocol::compute::{
     CancelResponse, NodeIdentity, SubmitResponse, NODE_IDENTITY_PATH,
 };
+use ados_protocol::rtsp_read::RtspReadKey;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -239,6 +240,13 @@ async fn submit_job(
 ) -> Result<Response, ComputeError> {
     let now = now_ms();
     let mut params = req.params.unwrap_or(serde_json::Value::Null);
+    // The feed's password is held in memory for the worker, never in the job
+    // record, which is stored and served.
+    let rtsp_key = params
+        .get_mut("session")
+        .and_then(|s| s.as_object_mut())
+        .and_then(|s| s.remove("rtsp_key"))
+        .and_then(|k| serde_json::from_value::<RtspReadKey>(k).ok());
     for key in STAGED_FIELDS {
         if let Some(v) = req.extra.get(key) {
             if !params.is_object() {
@@ -279,7 +287,7 @@ async fn submit_job(
         created_ms: now,
         updated_ms: now,
     };
-    let engine = state.lock().await;
+    let mut engine = state.lock().await;
     // A staged job is checked up front so the caller hears why it cannot run
     // (not uploaded, unknown preset, a pinned tool missing) instead of a job
     // that fails at once.
@@ -310,6 +318,9 @@ async fn submit_job(
         }
     }
     engine.scheduler().store().submit_job(&job)?;
+    if let Some(key) = rtsp_key {
+        engine.hold_rtsp_key(&job.id, key);
+    }
     Ok((
         StatusCode::CREATED,
         Json(SubmitResponse {

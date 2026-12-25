@@ -1,7 +1,7 @@
 schema_version: 3
 id: com.altnautica.reconstruct
 name: "ADOS Reconstruct"
-version: "1.1.0"
+version: "1.2.0"
 description: "Reconstruct captured sessions on a LAN compute node, and offload perception for drones without an accelerator."
 description_long: |
   A workstation or compute node turns captured sessions into a Gaussian splat, point cloud, mesh, occupancy and indoor products (floorplan, rooms, aisles, a static tour), and serves them to Mission Control to view, measure and export. Sessions arrive from the Capture extension, resumably and checksum-verified.
@@ -27,7 +27,8 @@ license: "GPL-3.0-or-later"
 risk: high
 
 compatibility:
-  ados_version: ">=0.122.0"
+  # The drone's RTSP password in node.info (camera.rtsp_read) from 0.129.0.
+  ados_version: ">=0.129.0"
   gcs_version: ">=0.66.0"
   supported_boards: ["*"]
 
@@ -81,40 +82,40 @@ agent:
   # workflow writes the real source, sha256 and size_bytes.
   payloads:
     - path: bin/aarch64-linux/reconstruct-offload
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.1.0/reconstruct-offload-aarch64-linux"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.2.0/reconstruct-offload-aarch64-linux"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: aarch64-linux
     - path: bin/x86_64-linux/reconstruct-offload
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.1.0/reconstruct-offload-x86_64-linux"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.2.0/reconstruct-offload-x86_64-linux"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: x86_64-linux
     - path: bin/aarch64-macos/reconstruct-offload
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.1.0/reconstruct-offload-aarch64-macos"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.2.0/reconstruct-offload-aarch64-macos"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: aarch64-macos
     - path: bin/aarch64-linux/reconstruct-node
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.1.0/reconstruct-node-aarch64-linux"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.2.0/reconstruct-node-aarch64-linux"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: aarch64-linux
       profiles: [workstation, compute]
     - path: bin/x86_64-linux/reconstruct-node
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.1.0/reconstruct-node-x86_64-linux"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.2.0/reconstruct-node-x86_64-linux"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: x86_64-linux
       profiles: [workstation, compute]
     - path: bin/aarch64-macos/reconstruct-node
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.1.0/reconstruct-node-aarch64-macos"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.2.0/reconstruct-node-aarch64-macos"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: aarch64-macos
       profiles: [workstation, compute]
     - path: bin/x86_64-windows/reconstruct-node.exe
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.1.0/reconstruct-node-x86_64-windows.exe"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.2.0/reconstruct-node-x86_64-windows.exe"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
       arch_os: x86_64-windows
@@ -122,7 +123,7 @@ agent:
     # The Rerun web viewer's wasm, served to the GCS half as a plugin asset.
     # Every profile serves the GCS module, so every profile fetches it.
     - path: gcs/assets/re_viewer_bg.wasm
-      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.1.0/re_viewer_bg.wasm"
+      source: "https://github.com/altnautica/ADOSExtensions/releases/download/reconstruct-v1.2.0/re_viewer_bg.wasm"
       sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       size_bytes: 1
   permissions:
@@ -138,7 +139,6 @@ agent:
       required: false
       degraded_behavior: "No live map is streamed to the node; sessions still reconstruct after upload."
     - id: node.info.read
-    - id: vision.frame.read
     - id: vision.detection.publish
     - id: vision.offload.advertise
     - id: network.outbound

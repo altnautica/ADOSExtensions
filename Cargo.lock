@@ -57,7 +57,7 @@ dependencies = [
 
 [[package]]
 name = "ados-config"
-version = "0.128.0"
+version = "0.129.0"
 dependencies = [
  "ados-macpin",
  "ados-protocol",
@@ -67,6 +67,8 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_norway",
+ "thiserror 2.0.18",
+ "tokio",
  "tracing",
 ]
 
@@ -188,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "ados-proc"
-version = "0.128.0"
+version = "0.129.0"
 dependencies = [
  "nix 0.29.0",
  "tokio",
@@ -198,7 +200,7 @@ dependencies = [
 
 [[package]]
 name = "ados-protocol"
-version = "0.128.0"
+version = "0.129.0"
 dependencies = [
  "base64 0.23.1",
  "blake2",
@@ -242,7 +244,7 @@ dependencies = [
 
 [[package]]
 name = "ados-sdk"
-version = "0.128.0"
+version = "0.129.0"
 dependencies = [
  "ados-protocol",
  "async-trait",
@@ -259,7 +261,7 @@ dependencies = [
 
 [[package]]
 name = "ados-sensorbus"
-version = "0.128.0"
+version = "0.129.0"
 dependencies = [
  "ados-protocol",
  "bytes",
@@ -278,8 +280,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ados-service"
+version = "0.129.0"
+dependencies = [
+ "ados-protocol",
+ "anyhow",
+ "tokio",
+ "tracing",
+ "tracing-journald",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "ados-time"
-version = "0.128.0"
+version = "0.129.0"
 dependencies = [
  "ados-config",
  "ados-protocol",
@@ -289,19 +303,20 @@ dependencies = [
 
 [[package]]
 name = "ados-vision"
-version = "0.128.0"
+version = "0.129.0"
 dependencies = [
  "ados-protocol",
 ]
 
 [[package]]
 name = "ados-vision-engine"
-version = "0.128.0"
+version = "0.129.0"
 dependencies = [
  "ados-config",
  "ados-proc",
  "ados-protocol",
  "ados-sensorbus",
+ "ados-service",
  "ados-time",
  "ados-vision",
  "anyhow",
@@ -310,15 +325,12 @@ dependencies = [
  "ort",
  "rmp-serde",
  "rmpv",
- "sd-notify",
  "serde",
  "serde_json",
  "serde_norway",
  "thiserror 2.0.18",
  "tokio",
  "tracing",
- "tracing-journald",
- "tracing-subscriber",
  "zune-jpeg",
 ]
 
@@ -3738,6 +3750,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "memoffset"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
+dependencies = [
+ "autocfg",
+]
+
+[[package]]
 name = "memory-stats"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3992,7 +4013,7 @@ checksum = "308d96db8debc727c3fd9744aac51751243420e46edf401010908da7f8d5e57c"
 
 [[package]]
 name = "navigation"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "ados-flat-config",
  "ados-protocol",
@@ -4008,7 +4029,7 @@ dependencies = [
 
 [[package]]
 name = "navigation-lidar-slam"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "ados-capture-contract",
  "ados-flat-config",
@@ -4100,6 +4121,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+ "memoffset",
 ]
 
 [[package]]
@@ -6048,7 +6070,7 @@ checksum = "03251193000f4bd3b042892be858ee50e8b3719f2b08e5833ac4353724632430"
 
 [[package]]
 name = "reconstruct-node"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "ados-capture-contract",
  "ados-livemap",
@@ -6101,7 +6123,7 @@ dependencies = [
 
 [[package]]
 name = "reconstruct-offload"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "ados-mapping-protocol",
  "ados-mapping-transport",
@@ -6556,15 +6578,6 @@ name = "scuffle-workspace-hack"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8028ded836a0d9fabdfa4d713389b76a2098b5153f50a135c8faed7e3a3d5ae2"
-
-[[package]]
-name = "sd-notify"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e4ef7359e694bfaf1dd27a30f9d760b54c00dfae9f19bd0c05a39bc9128fe76"
-dependencies = [
- "libc",
-]
 
 [[package]]
 name = "security-framework"

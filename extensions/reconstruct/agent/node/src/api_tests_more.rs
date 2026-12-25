@@ -80,6 +80,31 @@ async fn a_sessionless_submit_mints_unique_ids_so_a_reopen_is_never_blocked() {
 }
 
 #[tokio::test]
+async fn a_session_s_feed_password_reaches_the_worker_and_never_the_job_record() {
+    let state = test_state();
+    let router = build_router(state.clone(), test_auth());
+    let key = ados_protocol::rtsp_read::RtspReadKey::derive("pairing-key");
+    let body = serde_json::json!({
+        "kind": "perception_offload",
+        "params": { "session": { "id": "s1", "rtsp_url": "rtsp://d:8554/main",
+            "camera_id": "front", "rtsp_key": key.secret() } }
+    });
+    let (st, submitted) = send(&router, "POST", "/api/compute/jobs", body).await;
+    assert_eq!(st, StatusCode::CREATED);
+    let id = submitted["job_id"].as_str().unwrap();
+
+    let (st, jobs) = send(&router, "GET", "/api/compute/jobs", serde_json::Value::Null).await;
+    assert_eq!(st, StatusCode::OK);
+    let served = jobs.to_string();
+    assert!(served.contains("rtsp://d:8554/main"), "{served}");
+    assert!(!served.contains(key.secret()), "{served}");
+
+    let mut engine = state.lock().await;
+    assert_eq!(engine.take_rtsp_key(id), Some(key));
+    assert_eq!(engine.take_rtsp_key(id), None, "held for one start");
+}
+
+#[tokio::test]
 async fn duplicate_job_id_is_a_409() {
     let router = build_router(test_state(), test_auth());
     let body = serde_json::json!({ "job_id": "dup", "kind": "reconstruct", "dataset_id": "ds-x" });

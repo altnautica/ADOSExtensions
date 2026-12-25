@@ -2,6 +2,18 @@
 
 All notable changes to the Reconstruct extension.
 
+## [Unreleased]
+
+### Changed
+
+- Needs agent 0.129.0 or later on the drone and on the node.
+- Perception offload signs in to the drone's video. Another machine can read it only while the drone is paired, so an unpaired drone offloads only to a node on its own computer. The password stays in memory on the node: it is not stored with the job or shown by the job API.
+- In a recorded session, a gap of more than half a second in a planar LiDAR's scans starts its map over instead of matching across the gap.
+
+### Removed
+
+- The `vision.frame.read` permission. The agent adds where the camera pointed and its field of view to the returned detections, so the extension no longer reads the camera's frames.
+
 ## [1.1.0] - 2026-12-23
 
 ### Changed

@@ -80,7 +80,7 @@ stream), `PUT /reconstruct/config` (the `reconstruct.offload.*` keys) and
 |---|---|
 | `reconstruct.offload.enabled` | Perception offload on a drone: `auto`, `on` or `off` |
 | `reconstruct.offload.compute_node_addr` | Node pinned as `host:port` for offload, the live scan stream and the MCP tools; empty discovers one on the LAN over mDNS |
-| `reconstruct.offload_camera` | The camera offload streams when the vision engine has no main tap |
+| `reconstruct.offload_camera` | The id offloaded detections are given when the vision engine captures the primary camera itself under a name; unset is `main` |
 | `reconstruct.serving.enabled` | Serve perception offload on this node |
 | `reconstruct.serving.detector_model` | Detector model the node serves |
 
