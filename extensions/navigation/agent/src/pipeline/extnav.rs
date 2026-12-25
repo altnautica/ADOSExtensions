@@ -2,7 +2,8 @@
 //!
 //! * The external-nav tick (at `external_nav.rate_hz`) sends `ODOMETRY` for
 //!   each new pose, runs the source-set machine and resends its command
-//!   until the flight controller accepts it (three tries, 1 s apart),
+//!   until the flight controller accepts it (three tries, 1 s apart; a
+//!   restart in flight goes through it too, [`crate::hand_back`]),
 //!   requests the EKF origin and sets it from `origin_lla` under the rule in
 //!   [`crate::origin`], reads the flight-controller parameters the pre-arm
 //!   checks need (every 10 s while any is missing, again after a reboot),
@@ -25,6 +26,7 @@ use super::ticks::companion_state_from_i64;
 use crate::config::Mode;
 use crate::external_nav::{measured_at_ns, ExtnavHealth, OdometryBuilder, COMPONENT_EXTNAV};
 use crate::flow_monitor::{health_reason, NAV_REASONS};
+use crate::hand_back::{on_gnss, RestartGate, SourceCommander};
 use crate::health::HealthSnapshot;
 use crate::mavlink_emit::{frame_for, monotonic_ns, next_sequence, ComponentRouter};
 use crate::nav_commands::{
@@ -36,33 +38,12 @@ use crate::nav_state::{AgeWindow, RateMeter, NAV_STATE_TOPIC};
 use crate::obstacle::{sectorise, Ground, ObstacleFilter};
 use crate::origin::OriginRule;
 use crate::pre_arm::{ExtnavPreArmInputs, PreArmGate, PreArmInputs};
-use crate::source_set::{gps_usable, Fc, SourceHold, SourceSwitch};
+use crate::source_set::SourceHold;
 
 const SECOND: i64 = 1_000_000_000;
-const ACK_WAIT_NS: i64 = SECOND;
-const MAX_COMMAND_TRIES: u8 = 3;
 const RATE_WINDOW_NS: i64 = SECOND;
 /// Missing flight-controller parameters are requested again this often.
 const PARAM_RETRY_NS: i64 = 10 * SECOND;
-/// `MAV_RESULT_ACCEPTED`.
-const ACCEPTED: u8 = 0;
-
-/// A source-set command waiting for its `COMMAND_ACK`.
-struct PendingSet {
-    set: u8,
-    sent_at: Option<i64>,
-    tries: u8,
-    /// The flight-controller boot it was meant for.
-    boot_epoch: u64,
-}
-
-impl PendingSet {
-    /// The command and its retries belong to the boot they were decided
-    /// for: a rebooted flight controller starts the machine over.
-    fn outlived(&self, boot_epoch: u64) -> bool {
-        self.boot_epoch != boot_epoch
-    }
-}
 
 /// Unix milliseconds now.
 fn unix_ms() -> i64 {
@@ -80,6 +61,7 @@ pub struct ExtnavTask {
     pub router: Arc<ComponentRouter>,
     pub shared: Arc<NavShared>,
     pub health: Arc<Mutex<HealthSnapshot>>,
+    pub restart: Arc<RestartGate>,
     pub companion: Arc<AtomicI64>,
 }
 
@@ -104,12 +86,11 @@ pub fn spawn_external_nav(task: ExtnavTask) -> JoinHandle<()> {
         let mut interval = clock.interval(Duration::from_secs_f32(1.0 / task.cfg.rate_hz));
         let gate = PreArmGate::default();
         let mut builder = OdometryBuilder::default();
-        let mut switch = SourceSwitch::new(&task.cfg);
+        let mut sources = SourceCommander::new(&task.cfg);
         let mut last_hold: Option<SourceHold> = None;
         let mut odom_rate = RateMeter::new(RATE_WINDOW_NS);
         let mut pose_age = AgeWindow::default();
         let mut last_seq = 0u64;
-        let mut pending: Option<PendingSet> = None;
         let mut origin = OriginRule::default();
         let param_ids = extnav_fc_params(&task.cfg);
         let mut param_epoch = 0u64;
@@ -139,11 +120,20 @@ pub fn spawn_external_nav(task: ExtnavTask) -> JoinHandle<()> {
             );
             let mut odom = None;
             let mut odom_ts_ms = 0;
-            if let Some((pose, recv)) = fresh.filter(|_| view.seq != last_seq) {
-                last_seq = view.seq;
-                odom_ts_ms = pose.ts_ms;
-                let t = measured_at_ns(pose.ts_ms, unix_ms(), now, recv, clock.wall_to_ados());
-                odom = builder.build(task.sinks.clock.fc_time_us(t), t, &pose, &fc);
+            match view.fresh.filter(|_| view.seq != last_seq) {
+                Some((said, recv)) => {
+                    last_seq = view.seq;
+                    let t = measured_at_ns(said.ts_ms, unix_ms(), now, recv, clock.wall_to_ados());
+                    // The pose as its publisher has it: what the monitor
+                    // judges before it hands the EKF back to it.
+                    task.sinks.fc_nav.on_pose(&said, t);
+                    if let Some((pose, _)) = fresh {
+                        odom_ts_ms = pose.ts_ms;
+                        odom = builder.build(task.sinks.clock.fc_time_us(t), t, &pose, &fc);
+                    }
+                }
+                None if view.fresh.is_none() => task.sinks.fc_nav.on_no_pose(),
+                None => {}
             }
             if let Some(odom) = odom {
                 let frame = odom.encode(next_sequence(COMPONENT_EXTNAV));
@@ -156,47 +146,6 @@ pub fn spawn_external_nav(task: ExtnavTask) -> JoinHandle<()> {
                     if odom_ts_ms > 0 {
                         pose_age.record((unix_ms() - odom_ts_ms) as f32);
                     }
-                }
-            }
-
-            let gps_ok = gps_usable(fc.gps_fix, fc.gps_h_acc_mm);
-            if let Some(set) = switch.update(now, health, gps_ok, Fc::of(&fc)) {
-                eprintln!("navigation: EKF source set -> {set}");
-                task.sinks.fc_nav.clear_source_set_ack();
-                pending = Some(PendingSet {
-                    set,
-                    sent_at: None,
-                    tries: 0,
-                    boot_epoch: fc.boot_epoch,
-                });
-            }
-            if pending.as_ref().is_some_and(|p| p.outlived(fc.boot_epoch)) {
-                eprintln!(
-                    "navigation: EKF source set command dropped: the flight controller rebooted"
-                );
-                pending = None;
-            }
-            if switch.hold() != last_hold {
-                last_hold = switch.hold();
-                if let Some(h) = last_hold {
-                    eprintln!("navigation: EKF source set held: {}", h.as_str());
-                }
-            }
-            if let Some(p) = pending.as_mut() {
-                let due = p.sent_at.is_none_or(|t| now - t >= ACK_WAIT_NS);
-                if p.sent_at.is_some() && fc.source_set_ack == Some(ACCEPTED) {
-                    pending = None;
-                } else if due && p.tries >= MAX_COMMAND_TRIES {
-                    eprintln!(
-                        "navigation: EKF source set {} not accepted (ack {:?})",
-                        p.set, fc.source_set_ack
-                    );
-                    pending = None;
-                } else if due {
-                    p.tries += 1;
-                    p.sent_at = Some(now);
-                    task.send_msg(&build_set_ekf_source_set(target, p.set))
-                        .await;
                 }
             }
 
@@ -215,6 +164,22 @@ pub fn spawn_external_nav(task: ExtnavTask) -> JoinHandle<()> {
                 .lock()
                 .expect("fc param values lock")
                 .clone();
+
+            let act = sources.tick(now, health, &fc, &params, &task.restart);
+            if act.clear_ack {
+                task.sinks.fc_nav.clear_source_set_ack();
+            }
+            if let Some(set) = act.send {
+                task.send_msg(&build_set_ekf_source_set(target, set)).await;
+            }
+            let switch = sources.switch();
+            if switch.hold() != last_hold {
+                last_hold = switch.hold();
+                if let Some(h) = last_hold {
+                    eprintln!("navigation: EKF source set held: {}", h.as_str());
+                }
+            }
+            let gnss = on_gnss(&task.cfg, switch.active(), &params, fc.armed);
 
             let origin_act = origin.tick(now, &fc, &task.cfg, &params);
             if origin_act.request {
@@ -290,7 +255,9 @@ pub fn spawn_external_nav(task: ExtnavTask) -> JoinHandle<()> {
             task.shared.update_state(|s| {
                 s.active_set = switch.active();
                 s.source_hold = switch.hold().map(SourceHold::as_str);
-                s.extnav_health = health;
+                // A pose that stopped coming is lost, not unknown.
+                s.extnav_health = health.or((view.seq > 0).then_some(ExtnavHealth::Lost));
+                s.gnss_position = Some(gnss);
                 s.odom_rate_hz = Some(rate);
                 s.last_reset_counter = Some(builder.reset_counter());
                 s.health_reason = reason;
@@ -384,23 +351,4 @@ pub fn spawn_nav_state(
                 .await;
         }
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A source-set command still being retried when the flight controller
-    /// reboots is dropped, not resent to the new boot.
-    #[test]
-    fn a_pending_source_set_does_not_outlive_its_boot() {
-        let p = PendingSet {
-            set: 2,
-            sent_at: Some(0),
-            tries: 1,
-            boot_epoch: 3,
-        };
-        assert!(!p.outlived(3));
-        assert!(p.outlived(4));
-    }
 }

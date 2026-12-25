@@ -82,9 +82,10 @@ pub struct PoseQuality {
     /// re-confirmed against the map: the pose is lost until it is (the
     /// planar scan matcher).
     pub heading_unconfirmed: bool,
-    /// Maps the matcher started over in flight because a heading a gap
-    /// left unmeasured could not be re-confirmed in time: each one's north
-    /// is re-anchored (navigation's in-flight map restart).
+    /// World frames the producer has started over in: a matcher whose heading
+    /// a gap left unmeasured and could not re-confirm in time, or an odometry
+    /// process that restarted. The map is re-anchored on each (navigation's
+    /// in-flight map restart).
     pub map_restarts: u32,
 }
 

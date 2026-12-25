@@ -87,9 +87,30 @@ fn steady(m: &mut FlowEkfMonitor, from_s: f64, to_s: f64, flow_fwd: f32, ekf_n: 
     }
 }
 
+/// [`steady`] with a pose moving north at `pose_v` from `at`, measured 0.2 s
+/// before it arrives, in a map turned 10 degrees from the FC's north.
+fn steady_with_pose(
+    m: &mut FlowEkfMonitor,
+    (from_s, to_s): (f64, f64),
+    (flow, ekf): (f32, f32),
+    pose_v: f64,
+    at: &mut f64,
+) {
+    let turn = 10f64.to_radians();
+    let steps = ((to_s - from_s) * 10.0).round() as i64;
+    for k in 0..steps {
+        let s = from_s + k as f64 * 0.1;
+        let measured = (s * 1e9) as i64 - 200 * MS;
+        m.on_pose([*at * turn.cos(), *at * turn.sin()], turn, measured);
+        *at += pose_v * 0.1;
+        steady(m, s, s + 0.05, flow, ekf, 40);
+    }
+}
+
 #[test]
 fn a_disagreement_clears_only_after_agreeing_for_a_while() {
     let mut m = FlowEkfMonitor::default();
+    let mut at = 0.0;
     steady(&mut m, 0.0, 4.0, 2.0, 2.0, 40);
     assert_eq!(m.state(), FlowEkf::Agree);
     // The EKF stalls at 0.5 m/s while flow reads 2 m/s: 1.5 m/s apart, so
@@ -99,9 +120,28 @@ fn a_disagreement_clears_only_after_agreeing_for_a_while() {
     steady(&mut m, 6.0, 9.5, 2.0, 0.5, 40);
     assert_eq!(m.state(), FlowEkf::Lost);
     // Agreeing again: the window empties of the stall, then it holds 3 s.
-    steady(&mut m, 9.5, 14.0, 2.0, 2.0, 40);
+    steady_with_pose(&mut m, (9.5, 14.0), (2.0, 2.0), 2.0, &mut at);
     assert_eq!(m.state(), FlowEkf::Lost, "not yet clear");
-    steady(&mut m, 14.0, 16.0, 2.0, 2.0, 40);
+    steady_with_pose(&mut m, (14.0, 16.0), (2.0, 2.0), 2.0, &mut at);
+    assert_eq!(m.state(), FlowEkf::Agree);
+}
+
+/// On the fallback set the EKF follows the flow, so the two agree; the pose
+/// that was lost stays lost while it stands still under a flying vehicle, or
+/// does not come at all, and is trusted again 3 s after it moves with it.
+#[test]
+fn a_lost_pose_is_handed_back_only_once_it_moves_as_the_flow_does() {
+    let mut m = FlowEkfMonitor::default();
+    let mut at = 0.0;
+    steady(&mut m, 0.0, 8.0, 2.0, 0.5, 40);
+    assert_eq!(m.state(), FlowEkf::Lost);
+    steady(&mut m, 8.0, 20.0, 2.0, 2.0, 40);
+    assert_eq!(m.state(), FlowEkf::Lost, "no pose to compare");
+    steady_with_pose(&mut m, (20.0, 40.0), (2.0, 2.0), 0.0, &mut at);
+    assert_eq!(m.state(), FlowEkf::Lost, "the pose is frozen");
+    steady_with_pose(&mut m, (40.0, 44.0), (2.0, 2.0), 2.0, &mut at);
+    assert_eq!(m.state(), FlowEkf::Lost, "not for long enough");
+    steady_with_pose(&mut m, (44.0, 47.0), (2.0, 2.0), 2.0, &mut at);
     assert_eq!(m.state(), FlowEkf::Agree);
 }
 

@@ -12,8 +12,15 @@
 //! `LOCAL_POSITION_NED`'s velocity. When the two displacements part by more
 //! than [`DISAGREE_M`] plus the flow's own noise ([`NOISE_SIGMAS`]) the pose
 //! is degraded (`ekf_flow_disagree`); held for [`LOST_AFTER_NS`] it is lost,
-//! and the source-set machine falls back to the flow set. It clears once
-//! they agree within [`CLEAR_M`] plus the same noise for [`CLEAR_AFTER_NS`].
+//! and the source-set machine falls back to the flow set. A disagreement
+//! clears once they agree within [`CLEAR_M`] plus the same noise for
+//! [`CLEAR_AFTER_NS`].
+//!
+//! On the fallback set the EKF follows the flow, so the two agree whatever
+//! the pose does: a lost pose is handed the EKF back only once its own
+//! displacement over the window has agreed with the flow's as long. The flow
+//! is turned into the pose's frame by the pose's heading against the FC's,
+//! so a map whose north sits a few degrees off the compass agrees too.
 //!
 //! Flow of any quality above 0 is used, as EKF3 uses it: a sensor over
 //! dusty or bare ground reads a low quality at a sound rate. Its noise
@@ -45,6 +52,11 @@ pub const NOISE_SIGMAS: f64 = 2.0;
 const FLOW_GAP_NS: i64 = 500_000_000;
 /// An EKF velocity or yaw older than this at a flow sample is not used.
 const STALE_NS: i64 = 500_000_000;
+/// The poses inside the window must span this much of it: they are measured
+/// a few tenths of a second before they arrive.
+const POSE_SPAN_NS: i64 = 2_000_000_000;
+/// The newest pose is compared while it was measured this recently.
+const POSE_FRESH_NS: i64 = 1_000_000_000;
 
 /// The monitor's verdict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -147,12 +159,24 @@ struct Sample {
     dt: f64,
 }
 
+/// One pose: when it was measured, where it was (north, east, metres) and
+/// its heading less the FC's then, radians.
+#[derive(Debug, Clone, Copy)]
+struct PoseAt {
+    t: i64,
+    ne: [f64; 2],
+    turn: f64,
+}
+
 #[derive(Debug, Default)]
 pub struct FlowEkfMonitor {
     /// `(t, vn, ve)` of the newest `LOCAL_POSITION_NED`.
     ekf: Option<(i64, f64, f64)>,
-    /// `(t, yaw)` of the newest `ATTITUDE`, radians clockwise from north.
-    yaw: Option<(i64, f64)>,
+    /// `(t, yaw)` of each `ATTITUDE` of the last second, radians clockwise
+    /// from north, oldest first.
+    yaws: VecDeque<(i64, f64)>,
+    /// The tracked poses of the window, oldest first.
+    poses: VecDeque<PoseAt>,
     /// The window's flow samples, oldest first; the oldest is its start.
     track: VecDeque<Sample>,
     /// When the current disagreement began.
@@ -171,7 +195,43 @@ impl FlowEkfMonitor {
 
     /// `ATTITUDE.yaw`, radians.
     pub fn on_yaw(&mut self, yaw: f32, now_ns: i64) {
-        self.yaw = Some((now_ns, f64::from(yaw)));
+        self.yaws.push_back((now_ns, f64::from(yaw)));
+        while self
+            .yaws
+            .front()
+            .is_some_and(|&(t, _)| now_ns - t > POSE_FRESH_NS)
+        {
+            self.yaws.pop_front();
+        }
+    }
+
+    /// A tracked pose measured at `t_ns`, `ne` north and east in its map,
+    /// metres, and its heading `yaw` there, radians.
+    pub fn on_pose(&mut self, ne: [f64; 2], yaw: f64, t_ns: i64) {
+        let near = self.yaws.iter().min_by_key(|(t, _)| (t - t_ns).abs());
+        let Some(&(_, fc)) = near.filter(|(t, _)| (t - t_ns).abs() <= STALE_NS) else {
+            return;
+        };
+        if self.poses.back().is_some_and(|p| p.t >= t_ns) {
+            return;
+        }
+        self.poses.push_back(PoseAt {
+            t: t_ns,
+            ne,
+            turn: yaw - fc,
+        });
+        while self
+            .poses
+            .front()
+            .is_some_and(|p| t_ns - p.t > WINDOW_NS + POSE_FRESH_NS)
+        {
+            self.poses.pop_front();
+        }
+    }
+
+    /// The pose is lost, or no longer comes: what follows is another track.
+    pub fn on_no_pose(&mut self) {
+        self.poses.clear();
     }
 
     /// One `OPTICAL_FLOW`: the body-rate compensated flow about body x and
@@ -180,7 +240,8 @@ impl FlowEkfMonitor {
     /// moving right reads `comp_x = −v / r`.
     pub fn on_flow(&mut self, comp: [f32; 2], quality: u8, ground_m: f32, now_ns: i64) {
         let fresh = |t: i64| now_ns - t <= STALE_NS;
-        let (Some((te, vn, ve)), Some((ty, yaw))) = (self.ekf, self.yaw) else {
+        let yaw = self.yaws.back().copied();
+        let (Some((te, vn, ve)), Some((ty, yaw))) = (self.ekf, yaw) else {
             return;
         };
         let range = f64::from(ground_m);
@@ -234,6 +295,34 @@ impl FlowEkfMonitor {
         self.judge(gap, noise, now_ns);
     }
 
+    /// The flow's displacement from the window's start to `t`.
+    fn flow_at(&self, t: i64) -> Option<[f64; 2]> {
+        let i = self.track.partition_point(|s| s.t <= t);
+        let a = self.track.get(i.checked_sub(1)?)?;
+        let Some(b) = self.track.get(i) else {
+            return (a.t == t).then_some(a.flow);
+        };
+        let w = (t - a.t) as f64 / (b.t - a.t) as f64;
+        Some([0, 1].map(|k| a.flow[k] + w * (b.flow[k] - a.flow[k])))
+    }
+
+    /// How far the pose's own displacement over the window left the flow's,
+    /// metres; `None` without poses across it.
+    fn pose_gap(&self, now_ns: i64) -> Option<f64> {
+        let start = self.track.front()?.t;
+        let first = self.poses.iter().find(|p| p.t >= start)?;
+        let last = self.poses.iter().rev().find(|p| p.t <= now_ns)?;
+        if last.t - first.t < POSE_SPAN_NS || now_ns - last.t > POSE_FRESH_NS {
+            return None;
+        }
+        let (a, b) = (self.flow_at(first.t)?, self.flow_at(last.t)?);
+        let (n, e) = (b[0] - a[0], b[1] - a[1]);
+        let (s, c) = last.turn.sin_cos();
+        let flown = [c * n - s * e, s * n + c * e];
+        let moved = [last.ne[0] - first.ne[0], last.ne[1] - first.ne[1]];
+        Some((moved[0] - flown[0]).hypot(moved[1] - flown[1]))
+    }
+
     /// One standard deviation of the flow noise summed into the window's
     /// gap, metres: the per-sample variance of flow minus EKF velocity (both
     /// axes), from half the mean square of successive differences, times the
@@ -254,13 +343,17 @@ impl FlowEkfMonitor {
     }
 
     /// Judge the window's `gap` against the thresholds raised by `noise`
-    /// (metres).
+    /// (metres); a lost pose by its own displacement too
+    /// ([`Self::pose_gap`]).
     fn judge(&mut self, gap: f64, noise: f64, now_ns: i64) {
+        let clear = CLEAR_M + noise;
         if gap > DISAGREE_M + noise {
             self.disagree_since.get_or_insert(now_ns);
             self.agree_since = None;
         } else if self.disagree_since.is_some() {
-            if gap <= CLEAR_M + noise {
+            let pose_agrees =
+                self.state != FlowEkf::Lost || self.pose_gap(now_ns).is_some_and(|g| g <= clear);
+            if gap <= clear && pose_agrees {
                 let since = *self.agree_since.get_or_insert(now_ns);
                 if now_ns - since >= CLEAR_AFTER_NS {
                     self.disagree_since = None;

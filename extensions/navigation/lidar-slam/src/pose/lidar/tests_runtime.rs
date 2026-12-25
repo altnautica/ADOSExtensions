@@ -194,12 +194,12 @@ async fn the_resolved_runtime_runs_the_child() {
     let rt = runtime_in(dir.path());
     let before = listing(&rt);
     let resolved = res(&rt, &no_uv(dir.path())).unwrap();
-    let pose = LidarPose::spawn(LidarPoseConfig {
+    let cfg = LidarPoseConfig {
         launcher: resolved.launcher,
         project_dir: dir.path().join("proj"),
         ..config(dir.path(), "mid360")
-    })
-    .unwrap();
+    };
+    let pose = LidarPose::spawn(cfg, FcEkfPose::new()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(20);
     let mut t = 1_000_000_000u64;
     while Instant::now() < deadline && pose.latest().is_none() {

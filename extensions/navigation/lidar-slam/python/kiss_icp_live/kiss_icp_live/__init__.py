@@ -18,10 +18,12 @@ def serve(rfile: BinaryIO, wfile: BinaryIO, odom: LiveOdometry) -> int:
     """Process scans until the stream ends; returns the scans answered."""
     answered = 0
     while (scan := read_scan(rfile)) is not None:
+        if scan.world != odom.world:
+            odom.start_over(scan.world)
         res = odom.process(scan.t_ns, scan.points, scan.t_offset_ns)
         if res is None:
             continue
-        wfile.write(encode_result(res.t_ns, res.pose, res.eig, res.n))
+        wfile.write(encode_result(res.t_ns, res.pose, res.eig, res.n, res.inliers, odom.world))
         wfile.flush()
         answered += 1
     return answered

@@ -13,6 +13,11 @@ search structure is built per scan. A correspondence is a scan point (final
 pose) whose point-to-plane distance to its cell's points is within KISS-ICP's
 own gate, ``3 * sigma`` of the adaptive threshold, against the map as it stood
 before this scan.
+
+Inliers: KISS-ICP answers every scan, matched or not. The share of the scan
+that lies on the map as it stood before says which it was: the points whose
+cell the map holds, less those that stand off its plane there by more than
+``INLIER_PLANE_VOXELS``.
 """
 
 from __future__ import annotations
@@ -32,6 +37,8 @@ _BIAS = 1 << 20
 # The normals' cell, in map voxels: on a synthetic forest and corridor stream
 # it classifies degeneracy as the former 8-nearest-neighbour normals did.
 CELL_VOXELS = 1.5
+# How far off its cell's plane an inlier may be, in map voxels.
+INLIER_PLANE_VOXELS = 0.5
 
 
 @dataclass
@@ -48,6 +55,19 @@ class Result:
     pose: np.ndarray  # 4x4 T_w_l
     eig: np.ndarray  # ascending
     n: int
+    inliers: float  # 0..1
+
+
+@dataclass
+class Match:
+    """How a registered scan lies on the map."""
+
+    hessian: np.ndarray  # 3x3 ``sum n n^T`` over the gated correspondences
+    n: int  # gated correspondences
+    inliers: float  # the share of the scan on the map
+
+
+NO_MATCH = Match(np.zeros((3, 3)), 0, 0.0)
 
 
 def load_config(path: Optional[Path]) -> tuple[KISSConfig, LiveConfig]:
@@ -66,18 +86,19 @@ def _cell_keys(pts: np.ndarray, cell: float) -> np.ndarray:
     return (c[:, 0] << 42) | (c[:, 1] << 21) | c[:, 2]
 
 
-def translational_hessian(
-    source_w: np.ndarray, map_pts: np.ndarray, gate: float, live: LiveConfig, cell: float
-) -> tuple[np.ndarray, int]:
-    """``sum n n^T`` over gated correspondences; returns (3x3, count)."""
+def match_to_map(
+    source_w: np.ndarray, map_pts: np.ndarray, gate: float, live: LiveConfig, voxel: float
+) -> Match:
+    """The scan ``source_w`` (at its final pose) against ``map_pts``."""
     k = live.normal_k
     if len(map_pts) < k or len(source_w) == 0:
-        return np.zeros((3, 3)), 0
+        return NO_MATCH
+    cell = CELL_VOXELS * voxel
     keys = _cell_keys(source_w, cell)
     mkeys = _cell_keys(map_pts, cell)
     near = np.isin(mkeys, keys)
     if near.sum() < k:
-        return np.zeros((3, 3)), 0
+        return NO_MATCH
     pts = map_pts[near]
     cells, inv, count = np.unique(mkeys[near], return_inverse=True, return_counts=True)
     m = len(cells)
@@ -90,19 +111,27 @@ def translational_hessian(
     w, v = np.linalg.eigh(cov)  # ascending per cell
     plane = (count >= k) & (w[:, 0] <= live.planarity * np.maximum(w[:, 1], 1e-12))
     at = np.minimum(np.searchsorted(cells, keys), m - 1)
-    ok = (cells[at] == keys) & plane[at]
+    held = cells[at] == keys
+    ok = held & plane[at]
     at = at[ok]
     normals = v[at, :, 0]
     residual = np.abs(np.einsum("mi,mi->m", source_w[ok] - mean[at], normals))
+    off_plane = int((residual > INLIER_PLANE_VOXELS * voxel).sum())
+    inliers = (int(held.sum()) - off_plane) / len(source_w)
     normals = normals[residual <= gate]
-    return normals.T @ normals, int(len(normals))
+    return Match(normals.T @ normals, len(normals), inliers)
 
 
 class LiveOdometry:
     def __init__(self, cfg: KISSConfig, live: LiveConfig):
         self.cfg = cfg
         self.live = live
-        self.kiss = KissICP(cfg)
+        self.start_over(0)
+
+    def start_over(self, world: int) -> None:
+        """A new map, the pose back at the identity."""
+        self.world = world
+        self.kiss = KissICP(self.cfg)
 
     def process(self, t_ns: int, points: np.ndarray, t_offset_ns: np.ndarray) -> Optional[Result]:
         if len(points) < self.live.min_points:
@@ -118,7 +147,8 @@ class LiveOdometry:
         _, source = self.kiss.register_frame(np.ascontiguousarray(points, dtype=np.float64), stamps)
         pose = np.array(self.kiss.last_pose, dtype=np.float64)
         source_w = source @ pose[:3, :3].T + pose[:3, 3]
-        cell = CELL_VOXELS * float(self.cfg.mapping.voxel_size)
-        h, n = translational_hessian(source_w, map_before, gate, self.live, cell)
-        eig = np.clip(np.linalg.eigvalsh(h), 0.0, None)
-        return Result(t_ns=int(t_ns + int(offs.max())), pose=pose, eig=eig, n=n)
+        match = match_to_map(source_w, map_before, gate, self.live, float(self.cfg.mapping.voxel_size))
+        eig = np.clip(np.linalg.eigvalsh(match.hessian), 0.0, None)
+        return Result(
+            t_ns=int(t_ns + int(offs.max())), pose=pose, eig=eig, n=match.n, inliers=match.inliers
+        )

@@ -23,6 +23,9 @@ pub const POSE_TRACK: &str = "plugin.navigation.pose_track";
 
 /// What the capture service reports its session state on.
 pub const CAPTURE_STATE: &str = "plugin.capture.state";
+/// What the external-nav bridge (this extension's other process) reports the
+/// flight controller's source set on.
+pub const NAV_STATE: &str = "plugin.navigation.state";
 
 /// The capability gating the live map and the full-rate streams; declared by
 /// this extension.

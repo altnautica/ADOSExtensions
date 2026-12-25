@@ -18,6 +18,7 @@ use tokio::time::Interval;
 
 use super::subscriptions::FcTarget;
 use crate::clock_align::ClockAlign;
+use crate::hand_back::{RestartGate, REFUSED_PREFIX};
 use crate::health::{companion_system_status, CompanionState, HealthSnapshot};
 use crate::imu::ImuBuffer;
 use crate::mavlink_emit::{
@@ -153,6 +154,8 @@ pub struct HealthInputs {
     /// Signalled on a companion transition (frames lost, frames back) so the
     /// GCS sees it at once instead of up to a tick later.
     pub publish_now: Arc<Notify>,
+    /// Why a config change waits for the disarm, while it does.
+    pub restart: Arc<RestartGate>,
 }
 
 /// Wait for the next health publish: the 1 Hz tick or an early request.
@@ -183,6 +186,11 @@ pub fn spawn_health(ctx: &PluginContext, inputs: HealthInputs) -> JoinHandle<()>
                 let mut h = inputs.health.lock().expect("health lock");
                 h.emit_errors = inputs.emit_errors.load(Ordering::Relaxed);
                 h.fc_params = fc_params;
+                h.degraded_reasons
+                    .retain(|r| !r.starts_with(REFUSED_PREFIX));
+                let refused = inputs.restart.refusal();
+                h.degraded_reasons
+                    .extend(refused.map(|r| r.as_str().to_string()));
                 h.to_value()
             };
             let _ = ctx.telemetry.extend("navigation", snapshot).await;

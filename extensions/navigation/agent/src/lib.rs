@@ -33,7 +33,8 @@
 //! - [`external_nav`] — pose topic parsing, FLU/FRD conversion and the
 //!   `ODOMETRY` builder; [`fc_nav`] — the flight-controller state it
 //!   reads; [`flow_monitor`] — the FC's flow against its EKF velocity in
-//!   flight; [`source_set`] — EKF source-set switching;
+//!   flight; [`source_set`] — EKF source-set switching; [`hand_back`] — the
+//!   fallback set commanded before a restart in flight;
 //!   [`nav_commands`] — the commands it sends.
 //! - [`obstacle`] — planar scan to `OBSTACLE_DISTANCE`.
 //! - [`nav_state`] — the `plugin.navigation.state` event.
@@ -51,6 +52,7 @@ pub mod fc_nav;
 pub mod flow;
 pub mod flow_monitor;
 pub mod framing;
+pub mod hand_back;
 pub mod health;
 pub mod imu;
 pub mod live_config;

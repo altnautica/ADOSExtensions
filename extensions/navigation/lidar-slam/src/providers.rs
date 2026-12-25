@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ados_capture_contract::{LidarModelPattern, Rig};
+use ados_mapping_pose::fc_ekf::FcEkfPose;
 use ados_mapping_pose::lidar_scan::LidarScan;
 use ados_mapping_pose::pose::PoseProvider;
 use ados_mapping_protocol::capture::PoseSource;
@@ -38,12 +39,14 @@ pub struct Started {
 /// Start the provider `want` names; why it could not start otherwise (no
 /// rig, a missing binary, no such LiDAR, a refused KISS-ICP runtime).
 /// Navigation has no fallback pose: the flight controller's own EKF is its
-/// own fallback source set.
+/// own fallback source set. `fc` is the flight controller's feed, which a 3D
+/// LiDAR's odometry is levelled and checked with.
 pub fn start(
     want: PoseSource,
     cfg: &NavConfig,
     rig: Option<&Rig>,
     work_dir: &Path,
+    fc: &FcEkfPose,
 ) -> Result<Started, String> {
     let rig = rig.ok_or("no rig document")?;
     match want {
@@ -61,14 +64,19 @@ pub fn start(
             note: None,
         })
         .map_err(|e| e.to_string()),
-        PoseSource::Lidar => lidar_pose(cfg, rig, work_dir),
+        PoseSource::Lidar => lidar_pose(cfg, rig, work_dir, fc),
         other => Err(format!("{other:?} is not a navigation pose provider")),
     }
 }
 
 /// LiDAR odometry for the rig's configured LiDAR, picked by its scan pattern:
 /// 2D scan matching for a planar LiDAR, KISS-ICP for a 3D one.
-fn lidar_pose(cfg: &NavConfig, rig: &Rig, work_dir: &Path) -> Result<Started, String> {
+fn lidar_pose(
+    cfg: &NavConfig,
+    rig: &Rig,
+    work_dir: &Path,
+    fc: &FcEkfPose,
+) -> Result<Started, String> {
     let id = &cfg.lidar.lidar_id;
     let (_, model) = ados_mapping_pose::rig::lidar_sensor(rig, id)
         .ok_or_else(|| format!("rig has no lidar sensor `{id}` with a scan model"))?;
@@ -101,19 +109,20 @@ fn lidar_pose(cfg: &NavConfig, rig: &Rig, work_dir: &Path) -> Result<Started, St
                 install: &install,
             };
             let resolved = runtime::resolve(src, &uv).map_err(|e| e.to_string())?;
-            LidarPose::spawn(LidarPoseConfig {
+            let cfg = LidarPoseConfig {
                 launcher: resolved.launcher,
                 project_dir: install_path(&cfg.lidar.project_dir),
                 rig: rig.clone(),
                 lidar_id: id.clone(),
                 work_dir: work_dir.join("lidar"),
                 kiss: kiss_config(model),
-            })
-            .map(|p| Started {
-                provider: Arc::new(p),
-                note: resolved.note,
-            })
-            .map_err(|e| e.to_string())
+            };
+            LidarPose::spawn(cfg, fc.clone())
+                .map(|p| Started {
+                    provider: Arc::new(p),
+                    note: resolved.note,
+                })
+                .map_err(|e| e.to_string())
         }
     }
 }
@@ -153,7 +162,8 @@ mod tests {
             ..NavConfig::default()
         };
         assert_eq!(wanted(&lidar, "drone", None), Some(PoseSource::Lidar));
-        let e = start(PoseSource::Lidar, &lidar, None, Path::new("/tmp")).err();
+        let fc = FcEkfPose::new();
+        let e = start(PoseSource::Lidar, &lidar, None, Path::new("/tmp"), &fc).err();
         assert_eq!(e.as_deref(), Some("no rig document"));
     }
 }

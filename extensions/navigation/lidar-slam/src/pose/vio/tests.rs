@@ -7,7 +7,7 @@ use ados_mapping_protocol::capture::VioHealth;
 
 use super::calib::{basalt_calib, basalt_config, scaled_rig, CalibError, DEFAULT_IMU_NOISE};
 use super::pairing::VioScale;
-use super::supervise::{apply_line, nominal_cov, to_estimate};
+use super::supervise::{apply_line, nominal_cov, to_estimate, RunHealth, SEAT_STATES};
 use super::wire::*;
 use super::*;
 use ados_mapping_pose::{se3, PoseTrack};
@@ -72,7 +72,7 @@ fn camera(
     }
 }
 
-pub(super) fn rig(model: CameraModelModel, dist: Vec<f64>, imu_noise: Option<ImuNoise>) -> Rig {
+pub(crate) fn rig(model: CameraModelModel, dist: Vec<f64>, imu_noise: Option<ImuNoise>) -> Rig {
     Rig {
         calib_version: "test".into(),
         contract: ContractId::AdosCapture1,
@@ -391,14 +391,38 @@ fn state_becomes_body_pose_in_world() {
 fn status_lines_drive_health() {
     let track = PoseTrack::new();
     let id = se3::to_mat4(&se3::IDENTITY, [0.0; 3]);
-    let h = apply_line(&track, &id, VioHealth::Lost, r#"{"status":"initializing"}"#);
+    let mut h = RunHealth::new(0);
+    apply_line(&track, &id, &mut h, r#"{"status":"initializing"}"#);
     assert_eq!(
-        (h, track.health()),
+        (h.now(), track.health()),
         (VioHealth::Degraded, VioHealth::Degraded)
     );
-    let h = apply_line(&track, &id, h, r#"{"status":"tracking"}"#);
-    apply_line(&track, &id, h, POSE);
+    apply_line(&track, &id, &mut h, r#"{"status":"tracking"}"#);
+    apply_line(&track, &id, &mut h, POSE);
     assert_eq!(track.health(), VioHealth::Good);
     assert_eq!(track.quality().tracked_features, Some(42));
     assert_eq!(track.latest().unwrap().t, [1.0, 2.0, 3.0]);
+}
+
+/// A restarted run is a new frame: lost while it initialises and for its first
+/// tracking states, on which the map is seated.
+#[test]
+fn a_restarted_run_stays_lost_until_its_first_tracking_states() {
+    let track = PoseTrack::new();
+    let id = se3::to_mat4(&se3::IDENTITY, [0.0; 3]);
+    let mut h = RunHealth::new(1);
+    let state = |t: u32| POSE.replace("1000", &t.to_string());
+    apply_line(&track, &id, &mut h, r#"{"status":"initializing"}"#);
+    for t in 1..=10 {
+        apply_line(&track, &id, &mut h, &state(t));
+        assert_eq!(track.health(), VioHealth::Lost, "initialising");
+    }
+    apply_line(&track, &id, &mut h, r#"{"status":"tracking"}"#);
+    for t in 0..SEAT_STATES {
+        assert_eq!(track.health(), VioHealth::Lost, "tracking state {t}");
+        apply_line(&track, &id, &mut h, &state(11 + t));
+        assert_eq!(track.latest().unwrap().health, VioHealth::Lost);
+    }
+    apply_line(&track, &id, &mut h, &state(20));
+    assert_eq!(track.latest().unwrap().health, VioHealth::Good);
 }

@@ -324,9 +324,10 @@ impl NavMap {
     }
 
     /// The matcher started a new map in flight at pose `e` (a heading a gap
-    /// in the IMU left unmeasured was not re-confirmed in time): its heading
+    /// in the IMU left unmeasured was not re-confirmed in time, or the
+    /// odometry process restarted and `e` is in a new world): its heading
     /// and position against the old map are the matcher's guess across the
-    /// gap, tracked without a measured heading. The pose has been lost
+    /// gap, tracked without a measured heading, or unknown. The pose has been lost
     /// (external navigation not fused) since the gap and stays lost until
     /// the new map holds enough scans, so the flight controller (`fc`) ran
     /// on its other sources meanwhile, and the new map is placed from it:
@@ -579,6 +580,15 @@ impl NavMap {
     /// Whether the compute node reconstructs this flight live.
     pub fn streams(&self) -> bool {
         self.settings.placement.streams_live()
+    }
+
+    /// A vector of the provider's world (FLU) in `map_ned`; as it stands in
+    /// `map_frd` before the map has a north.
+    pub fn turn_to_ned(&self, v: [f64; 3]) -> [f64; 3] {
+        se3::mat_vec(
+            &rz(self.map_yaw().unwrap_or(0.0)),
+            frames::flu_to_frd_vec(v),
+        )
     }
 
     /// The provider's world-from-body (FLU) turned to FRD (`map_frd`), with z

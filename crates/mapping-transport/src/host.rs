@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ados_protocol::framebus::{DetectionBatch, FrameDescriptor};
+use ados_protocol::framebus::DetectionBatch;
 use ados_protocol::node_info::NodeInfo;
 use ados_protocol::plugin_mdns::DiscoveredService;
 use ados_sdk::{ClientError, OffloadAdvertisement, PluginContext};
@@ -19,8 +19,6 @@ pub type AuxCallback = Arc<dyn Fn(u8, Vec<u8>) + Send + Sync>;
 pub type StateCallback = Arc<dyn Fn(Value) + Send + Sync>;
 /// A subscribed event's payload.
 pub type EventCallback = Arc<dyn Fn(Value) + Send + Sync>;
-/// A callback for one camera frame's descriptor (no pixels).
-pub type DescriptorCallback = Arc<dyn Fn(FrameDescriptor) + Send + Sync>;
 
 /// A WHEP answer the agent relayed: the SDP and the opaque session location
 /// to close it with.
@@ -63,17 +61,6 @@ pub trait Host: Send + Sync + 'static {
     async fn aux_subscribe(&self, callback: AuxCallback) -> Result<(), ClientError>;
     /// `vision.publish_detection` (cap `vision.detection.publish`).
     async fn publish_detection(&self, batch: &DetectionBatch) -> Result<Value, ClientError>;
-    /// `vision.subscribe_frames` (cap `vision.frame.read`) for `camera_id`,
-    /// delivering each frame's descriptor only: the pixels are never read
-    /// from the ring. The callback is registered only once the host accepts
-    /// the subscription. The host has no unsubscribe route, so it keeps
-    /// forwarding the camera's descriptors over IPC for the connection's
-    /// life; a caller that stops needing them gates its callback.
-    async fn subscribe_frame_descriptors(
-        &self,
-        camera_id: &str,
-        callback: DescriptorCallback,
-    ) -> Result<(), ClientError>;
     /// `offload.advertise` (cap `vision.offload.advertise`).
     async fn advertise_offload(&self, advert: &OffloadAdvertisement) -> Result<Value, ClientError>;
     /// `node.info` (cap `node.info.read`): the board, ground-station role and
@@ -161,37 +148,6 @@ impl Host for PluginContext {
 
     async fn publish_detection(&self, batch: &DetectionBatch) -> Result<Value, ClientError> {
         self.vision.publish_detection(batch).await
-    }
-
-    async fn subscribe_frame_descriptors(
-        &self,
-        camera_id: &str,
-        callback: DescriptorCallback,
-    ) -> Result<(), ClientError> {
-        let ipc = self.client();
-        // Subscribe first: a refused subscription (no grant, an older host)
-        // registers nothing, so a retry never stacks a dead callback.
-        let reply = ipc.vision_subscribe_frames(Some(camera_id)).await?;
-        if let Some(e) = reply_error(&reply) {
-            return Err(ClientError::Rpc(e.to_string()));
-        }
-        let want = camera_id.to_string();
-        // The `vision.deliver` push carries the descriptor as a `descriptor`
-        // binary; decoding it alone leaves the shared-memory ring untouched.
-        ipc.register_vision_callback(
-            Some(camera_id),
-            Arc::new(move |args: Value| {
-                let Some(blob) = reply_field(&args, "descriptor").and_then(Value::as_slice) else {
-                    return;
-                };
-                if let Ok(d) = FrameDescriptor::from_msgpack(blob) {
-                    if d.camera_id == want {
-                        callback(d);
-                    }
-                }
-            }),
-        );
-        Ok(())
     }
 
     async fn advertise_offload(&self, advert: &OffloadAdvertisement) -> Result<Value, ClientError> {

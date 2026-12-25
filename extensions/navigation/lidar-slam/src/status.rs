@@ -30,6 +30,9 @@ pub struct StatusView {
     pub map: Option<MapStatus>,
     /// The 3D voxel map; null before the first status tick of a run.
     pub voxmap: Option<crate::voxfeed::VoxmapHealth>,
+    /// The config or the rig changed while the vehicle was armed: the run is
+    /// restarted with it once disarmed.
+    pub restart_waits: bool,
 }
 
 /// State shared between the lane and the routes.

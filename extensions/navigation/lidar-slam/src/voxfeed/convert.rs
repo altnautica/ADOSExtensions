@@ -41,18 +41,21 @@ pub fn mount_pose(mount: &[f64; 16]) -> Pose {
     )
 }
 
-/// The body pose from the sensor's pose in the map and its `mount` on the
-/// body ([`mount_pose`]).
-pub fn body_from_sensor(sensor: &Pose, mount: &Pose) -> Pose {
-    let [aw, ax, ay, az] = sensor.q;
-    // The mount's inverse rotation.
-    let [bw, bx, by, bz] = [mount.q[0], -mount.q[1], -mount.q[2], -mount.q[3]];
-    let q = [
+/// The rotation `b`, then `a`.
+pub fn quat_mul([aw, ax, ay, az]: [f32; 4], [bw, bx, by, bz]: [f32; 4]) -> [f32; 4] {
+    [
         aw * bw - ax * bx - ay * by - az * bz,
         aw * bx + ax * bw + ay * bz - az * by,
         aw * by - ax * bz + ay * bw + az * bx,
         aw * bz + ax * by - ay * bx + az * bw,
-    ];
+    ]
+}
+
+/// The body pose from the sensor's pose in the map and its `mount` on the
+/// body ([`mount_pose`]).
+pub fn body_from_sensor(sensor: &Pose, mount: &Pose) -> Pose {
+    let [w, x, y, z] = mount.q;
+    let q = quat_mul(sensor.q, [w, -x, -y, -z]);
     let off = Pose { t: [0.0; 3], q }.rotate(mount.t);
     Pose {
         t: [0, 1, 2].map(|a| sensor.t[a] - off[a]),

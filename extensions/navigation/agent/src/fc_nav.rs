@@ -18,6 +18,7 @@
 
 use std::sync::Mutex;
 
+use crate::external_nav::{ExtnavHealth, PoseSample};
 use crate::flow_monitor::{FlowEkf, FlowEkfMonitor};
 
 /// `LOCAL_POSITION_NED` older than this is not used for `ODOMETRY` z.
@@ -182,6 +183,22 @@ impl FcNavSink {
         if back || g.last_boot_ms.is_none_or(|last| time_boot_ms > last) {
             g.last_boot_ms = Some(time_boot_ms);
         }
+    }
+
+    /// A new pose from the external-nav topic, measured at `t_ns`, as its
+    /// publisher rates it: the [`FlowEkfMonitor`] compares it with the flow.
+    pub fn on_pose(&self, pose: &PoseSample, t_ns: i64) {
+        let mut g = self.lock();
+        if pose.health == ExtnavHealth::Lost {
+            g.flow_ekf.on_no_pose();
+        } else {
+            g.flow_ekf.on_pose([pose.t[0], pose.t[1]], pose.yaw(), t_ns);
+        }
+    }
+
+    /// No fresh pose.
+    pub fn on_no_pose(&self) {
+        self.lock().flow_ekf.on_no_pose();
     }
 
     pub fn on_origin(&self) {

@@ -193,7 +193,8 @@ otherwise):
 ```json
 {"mode": "external_nav", "active_set": 1, "extnav_health": "good",
  "odom_rate_hz": 30.0, "last_reset_counter": 0, "obstacle_rate_hz": 10.0,
- "min_obstacle_m": 3.2, "gps_fix": 0, "source_hold": null, "health_reason": null}
+ "min_obstacle_m": 3.2, "gps_fix": 0, "source_hold": null, "health_reason": null,
+ "pose_sigma_m": 0.4, "gnss_position": false}
 ```
 
 Fields a mode does not produce are `null`. `source_hold` says why the
@@ -204,11 +205,14 @@ flight controller's EKF failsafe acts) or `unknown_set` (started while
 armed, the flight controller's set unknown). `health_reason` says why the
 pose is not good when there is a reason beyond its health:
 `ekf_flow_disagree` (the flight controller's optical flow and its EKF
-velocity parted), `corridor_unmeasured` (the LiDAR pose's free axis has
+velocity parted; once that made the pose lost, it is handed back only after
+its own displacement has matched the flow's for 3 s), `corridor_unmeasured`
+(the LiDAR pose's free axis has
 gone 0.3 s with no measured velocity), `flow_disagrees` (the LiDAR match
 slid against the flow), else the FC IMU feed (`heading_unconfirmed`,
-`imu_feed_<reason>`). The Navigation page shows the state as the
-navigation feed card, and the cockpit panel shows it in flight.
+`imu_feed_<reason>`). `gnss_position` says whether the active source set
+takes its horizontal position from GNSS. The Navigation page shows the state
+as the navigation feed card, and the cockpit panel shows it in flight.
 
 ## LiDAR SLAM and the live map
 
@@ -228,7 +232,7 @@ It publishes:
 
 | Topic | Rate | Payload |
 |---|---|---|
-| `plugin.navigation.pose` | pose interval | Body pose in `map_ned` (north-aligned: x north, y east, z down; the planar SLAM world rotated to north, origin at the first scan; the north is latched from `navigation.takeoff_heading_deg` when set, else taken from the flight controller's heading at take-off (followed while the vehicle sits within 0.5 m of where the first pose was taken, so a heading that turns onto true north once the EKF origin is set is the one kept); then moved onto the FC's `LOCAL_POSITION_NED` by a yaw and offset fitted against the EKF's GNSS track once the FC's `GPS_RAW_INT` has held a 3D fix for 15 s, frozen when GNSS goes; z is the FC's height above the first pose), with `ts_ms` (the unix time the pose describes: a lidar pose's scan's first return, not the publish time) and `t_ns` (the same instant on the host monotonic clock), `health`, `frame`, `source`, `north` (`declared`, `fc_heading` or `gnss`: where the map's north comes from) and, from the planar scan matcher, `sigma_xy_m` (horizontal one-sigma uncertainty in metres: growing by half the distance the motion prior carries the pose while scans ride it unmatched, and by half the height climbed while a climb without a measured velocity is matched band by band, up to 5; a matched scan otherwise carries the sigma of the submap it matched in, 0.05 for one started at a matched pose). Map lanes wait for the first heading |
+| `plugin.navigation.pose` | pose interval | Body pose in `map_ned` (north-aligned: x north, y east, z down; the planar SLAM world rotated to north, origin at the first scan; the north is latched from `navigation.takeoff_heading_deg` when set, else taken from the flight controller's heading at take-off (followed while the vehicle sits within 0.5 m of where the first pose was taken, so a heading that turns onto true north once the EKF origin is set is the one kept); then moved onto the FC's `LOCAL_POSITION_NED` by a yaw and offset fitted against the EKF's GNSS track once the FC's `GPS_RAW_INT` has held a 3D fix accurate to 5 m for 15 s and the active source set takes its position from GNSS, frozen when either goes; z is the FC's height above the first pose), with `ts_ms` (the unix time the pose describes: a lidar pose's scan's first return, not the publish time) and `t_ns` (the same instant on the host monotonic clock), `health`, `frame`, `source`, `north` (`declared`, `fc_heading` or `gnss`: where the map's north comes from) and, from the planar scan matcher, `sigma_xy_m` (horizontal one-sigma uncertainty in metres: growing by half the distance the motion prior carries the pose while scans ride it unmatched, and by half the height climbed while a climb without a measured velocity is matched band by band, up to 5; a matched scan otherwise carries the sigma of the submap it matched in, 0.05 for one started at a matched pose). Map lanes wait for the first heading |
 | `plugin.navigation.scan` | per scan | The scan binned to 360 one-degree bins in the body FRD frame, nearest range per bin, `0` for no return. Every return is kept, airframe and floor included (the agent pilot reads an empty bin as free space); `blocked_bins` lists the bins the rig LiDAR's `blocked_azimuth_deg` sectors cover, absent when there are none |
 | `plugin.navigation.map_status` | 1 Hz | Placement, this service's resident memory (`VmRSS`, null when unreadable) beside its map budget, voxel size, sweep points, mapped area, `pose_provider` (null when none runs), and `imu_feed` (the FC IMU feed's state, reason and `RAW_IMU` rate while `navigation.lidar.imu` is `fc` and the planar LiDAR pose is the one running; null otherwise, including KISS-ICP on a 3D LiDAR) |
 | `plugin.navigation.lidar` | 1 Hz while the rig declares `navigation.lidar.lidar_id` | The LiDAR link: `v` (2), `device` (the opened port, the resolved `/dev/serial/by-id` path under `auto`; null when never opened), `connected`, `health` (`good`, `warning` or `error`) and `health_code` from the device's latest (re)connect (null when it never connected or the driver has no health report, as on the Livox), `rate_hz` (revolutions per second over the last second; null when not connected), `returns_last_scan` (the returns in the newest scan, `0` when it saw nothing; null when not connected or before the first scan), and `scans`, `empty_scans` (scans with no return at all), `dropped_scans` and `reconnects` since the run started. A scan arriving says the link is up, not that the sensor sees anything: an RPLIDAR behind a blocked window, with a failed receiver, facing open sky or in open air delivers scans with no returns. A Livox delivers a scan only around a valid point, so one that sees nothing stops sending scans and reads `connected: false`. A LiDAR absent when the service starts is retried every 2 s and reports `connected: false` with null device, health, rate and returns until it answers |
@@ -473,7 +477,18 @@ their own keys the first time this version starts.
 
 The agent reads these keys live from the per-drone store once a second
 and restarts itself when any of them changes. The `lidar-slam` service
-reads its own keys every 5 s and restarts its run on a change:
+reads its own keys every 5 s and restarts its run on a change.
+
+Neither restarts in flight under a flight controller that is flying on it.
+While armed in `external_nav`, a changed key or a disengage first switches
+the flight controller to `fallback_set` (the GNSS set with `gps_primary`),
+and the agent restarts only once the switch is acknowledged. Without a
+usable fallback, without an acknowledgement, or in an optical-flow mode the
+change waits for the disarm, and the Diagnostics card says why
+(`restart_refused_no_fallback`, `restart_refused_no_ack`,
+`restart_refused_flow_in_use` in `navigation.degradedReasons`). The
+`lidar-slam` run always waits for the disarm (`restart_waits` on
+`GET /navigation/status`). The `lidar-slam` keys:
 
 | Key | Purpose |
 |---|---|

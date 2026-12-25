@@ -13,16 +13,20 @@
 //!   by its own reader thread and placed with the body pose nearest its
 //!   time.
 //!
-//! Each scan is placed with the sensor's pose at the scan time (the pose the
-//! live map places it with). The published tier is the best one that fed
-//! the map within the last second: 3D LiDAR, then depth, then planar.
+//! Each scan is placed with the sensor's pose at its first return (the pose
+//! the live map places it with) and moved with the body through it
+//! ([`motion`]). The published tier is the best one that fed the map within
+//! the last second: 3D LiDAR, then depth, then planar.
 
 pub mod config;
 mod convert;
 mod depth;
 pub mod feeder;
+pub mod motion;
 pub mod queue;
 
+#[cfg(test)]
+mod motion_tests;
 #[cfg(test)]
 mod tests;
 
@@ -47,6 +51,7 @@ pub use config::{Sensors, VoxWindow, VoxmapSettings};
 #[cfg(not(unix))]
 use feeder::VoxmapWriter;
 use feeder::{Feeder, Input};
+use motion::BodyMotion;
 use queue::{Queue, QUEUE_DEPTH};
 
 /// The map publishes once per this much ADOS time (10 Hz).
@@ -158,12 +163,14 @@ pub struct VoxFeedTx(Arc<Shared>);
 
 impl VoxFeedTx {
     /// Hand over one placed LiDAR scan: `polar` is the record the live map
-    /// placed it with (its sensor pose at the scan time), `mount` the rig's
+    /// placed it with (its sensor pose at the scan's first return), `motion`
+    /// the body's motion through the scan, `mount` the rig's
     /// body-from-sensor transform, `blocked` the rig's blocked sectors.
     pub fn lidar(
         &self,
         scan: LidarScan,
         polar: &PolarScan,
+        motion: BodyMotion,
         mount: [f64; 16],
         blocked: Vec<[f64; 2]>,
         planar: bool,
@@ -177,6 +184,7 @@ impl VoxFeedTx {
                 t: polar.t,
                 q: polar.q,
             },
+            motion,
             mount: convert::mount_pose(&mount),
             blocked,
             planar,

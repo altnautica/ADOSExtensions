@@ -8,17 +8,21 @@
 //! in [`LidarStats`].
 //!
 //! Output: the child answers each scan with `T_w_l`, the LiDAR pose in its
-//! odometry frame (the LiDAR frame at its first scan), and the eigenvalues of
-//! the translational ICP Hessian. The world frame is the body frame at the
-//! first scan, so the provider publishes `T_world_body = T_body_lidar * T_w_l
-//! * inv(T_body_lidar)` ([`supervise::world_from_body`]). Each restart starts
-//! a new world frame, so the [`PoseTrack`] is reset on every restart.
+//! odometry frame (the LiDAR frame at the first scan of the world it works
+//! in), and the eigenvalues of the translational ICP Hessian. The provider's
+//! world is the body frame at that scan ([`world::world_from_body`]),
+//! levelled with the flight controller's attitude then
+//! ([`world::levelling`]). Each new world is counted in
+//! `quality().map_restarts`; a restarted child, for which the [`PoseTrack`]
+//! is reset, begins one, and so does an odometry that can no longer be
+//! trusted.
 //!
 //! Health: `Lost` while the child is down (or its environment is being
-//! provisioned, see [`setup`]); `Degraded` for the first
-//! [`supervise::INIT_POSES`] poses of a run and whenever
-//! `quality().degeneracy_ratio` (`eig_min / eig_max`) is below
-//! [`supervise::DEGENERATE_RATIO`]; `Good` otherwise.
+//! provisioned, see [`setup`]), on a pose the odometry cannot vouch for
+//! ([`world`]) and for the first [`world::INIT_POSES`] poses of every world
+//! after the first, until the map is seated in it; `Degraded` for those of
+//! the first and whenever `quality().degeneracy_ratio` (`eig_min / eig_max`)
+//! is below [`world::DEGENERATE_RATIO`]; `Good` otherwise.
 //!
 //! Interpreter: the prebuilt runtime in the install tree, or the developer
 //! uv fallback without one ([`runtime`]).
@@ -27,15 +31,18 @@ pub mod runtime;
 pub mod setup;
 pub mod supervise;
 pub mod wire;
+pub mod world;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 // The runtime resolver's checks assume a Linux install tree: macOS temp dirs
 // sit behind the `/var` -> `/private/var` symlink and under a non-root owner.
 #[cfg(all(test, target_os = "linux"))]
 mod tests_runtime;
 #[cfg(all(test, unix))]
 mod tests_setup;
+#[cfg(test)]
+mod tests_world;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -49,6 +56,7 @@ use tokio::task::JoinHandle;
 
 use self::supervise::{supervise, ChildSpec};
 use self::wire::encode_scan;
+use ados_mapping_pose::fc_ekf::FcEkfPose;
 use ados_mapping_pose::lidar_scan::LidarScan;
 use ados_mapping_pose::{PoseProvider, PoseTrack};
 
@@ -154,9 +162,10 @@ fn io_err(path: &std::path::Path) -> impl FnOnce(std::io::Error) -> LidarPoseErr
 }
 
 impl LidarPose {
-    /// Write the config into `work_dir` and start the supervised child. Must
-    /// be called inside a tokio runtime.
-    pub fn spawn(cfg: LidarPoseConfig) -> Result<Self, LidarPoseError> {
+    /// Write the config into `work_dir` and start the supervised child, its
+    /// poses levelled and checked with the flight controller's attitude from
+    /// `fc`. Must be called inside a tokio runtime.
+    pub fn spawn(cfg: LidarPoseConfig, fc: FcEkfPose) -> Result<Self, LidarPoseError> {
         let sensor = cfg
             .rig
             .sensors
@@ -178,7 +187,7 @@ impl LidarPose {
         let (tx, rx) = mpsc::channel(SCAN_QUEUE_DEPTH);
         let track = Arc::new(PoseTrack::new());
         let counters = Arc::new(LidarCounters::default());
-        let task = tokio::spawn(supervise(spec, rx, track.clone(), counters.clone()));
+        let task = tokio::spawn(supervise(spec, rx, track.clone(), counters.clone(), fc));
         Ok(Self {
             track,
             lidar_id: cfg.lidar_id,

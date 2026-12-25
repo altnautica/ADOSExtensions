@@ -134,6 +134,9 @@
     "emitErrors": "Failed MAVLink sends: {n}",
     "mavlinkDenied": "Cannot read {msg} from the flight controller: the subscription was refused.",
     "eventDenied": "Cannot read the {topic} topic: the subscription was refused.",
+    "restartNoFallback": "Navigation is still engaged: the flight controller has no other position source to fly on. The change applies after disarming.",
+    "restartNoAck": "Navigation is still engaged: the flight controller did not confirm the switch to its fallback source. The change applies after disarming.",
+    "restartFlowInUse": "Optical flow is still engaged: the flight controller may be flying on it. The change applies after disarming.",
     "other": "Input not wired: {reason}"
   },
   "fallback": {

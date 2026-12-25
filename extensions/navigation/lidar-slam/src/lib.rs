@@ -16,14 +16,16 @@
 //!   cloud, the flight controller's IMU feed and the scans waiting for their
 //!   pose;
 //! - [`settings`]: the `navigation.*` keys;
-//! - [`topics`], [`publish`], [`capture_state`]: what is published, how it
-//!   reaches the host, and when a capture session wants raw scans;
+//! - [`topics`], [`publish`], [`capture_state`], [`gnss_source`]: what is
+//!   published, how it reaches the host, when a capture session wants raw
+//!   scans, and when the EKF flies on GNSS;
 //! - [`http`], [`status`], [`sweep`]: the routes;
 //! - [`timebase`]: the clock every stamp is on (sim time on a simulated
 //!   node).
 
 pub mod capture_state;
 pub mod depth_source;
+pub mod gnss_source;
 pub mod http;
 pub mod lane;
 pub mod lidar_source;

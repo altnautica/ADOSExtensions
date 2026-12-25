@@ -7,12 +7,15 @@
 //! camera (when the sensors or `navigation.voxmap` ask for it), and the
 //! lane. A changed config
 //! restarts the run; a changed rig document restarts it unless a capture
-//! session is recording. An invalid config leaves nothing running and says
-//! why on `GET /navigation/status`.
+//! session is recording. Neither does while the vehicle is armed
+//! ([`step`]): the new run's map would begin where the drone is, its
+//! position and north no longer the ones the flight controller flies on. An
+//! invalid config leaves nothing running and says why on
+//! `GET /navigation/status`.
 //!
 //! Subscriptions that cannot be withdrawn (the FC messages, the capture
-//! state, the frames VIO tracks on) are made once and routed to whichever
-//! run is current.
+//! state, the bridge's state, the frames VIO tracks on) are made once and
+//! routed to whichever run is current.
 
 use std::collections::HashSet;
 #[cfg(unix)]
@@ -44,6 +47,9 @@ use crate::settings::{NavConfig, CONFIG_KEYS};
 use crate::status::Shared;
 use crate::topics;
 use crate::voxfeed::{FeedOptions, Sensors, VoxFeed};
+
+mod step;
+use step::{next_step, Step};
 
 /// How often the plugin config is re-read.
 pub const CONFIG_POLL: Duration = Duration::from_secs(5);
@@ -126,7 +132,7 @@ impl Run {
             .join("navigation");
         let mut pose_note = None;
         let pose = crate::providers::wanted(&config, profile, rig.as_ref()).and_then(|want| {
-            match crate::providers::start(want, &config, rig.as_ref(), &work_dir) {
+            match crate::providers::start(want, &config, rig.as_ref(), &work_dir, &feeds.fc) {
                 Ok(started) => {
                     if let Some(note) = &started.note {
                         tracing::warn!(wanted = ?want, note = %note, "navigation_pose_provider_fallback");
@@ -296,9 +302,9 @@ async fn hold_depth_lease(ctx: &PluginContext, step: LeaseStep) {
     }
 }
 
-/// The FC messages and the capture state; each is retried on the next poll
-/// until it succeeds.
-async fn subscribe_feeds(ctx: &PluginContext, feeds: &Feeds, done: &mut [bool; 2]) {
+/// The FC messages, the capture state and the bridge's state; each is retried
+/// on the next poll until it succeeds.
+async fn subscribe_feeds(ctx: &PluginContext, feeds: &Feeds, done: &mut [bool; 3]) {
     if !done[0] {
         let mut ok = true;
         for name in FC_MESSAGES {
@@ -328,6 +334,14 @@ async fn subscribe_feeds(ctx: &PluginContext, feeds: &Feeds, done: &mut [bool; 2
             .subscribe(topics::CAPTURE_STATE, feeds.capture.callback())
             .await
             .map_err(|e| tracing::info!(error = %e, "navigation_capture_state_unavailable"))
+            .is_ok();
+    }
+    if !done[2] {
+        done[2] = ctx
+            .events
+            .subscribe(topics::NAV_STATE, crate::gnss_source::callback(&feeds.fc))
+            .await
+            .map_err(|e| tracing::warn!(error = %e, "navigation_state_unavailable"))
             .is_ok();
     }
 }
@@ -390,7 +404,7 @@ pub async fn supervise(ctx: PluginContext, cancel: Shutdown) {
             "drone".to_string()
         }
     };
-    let (mut subscribed, mut frames_subscribed) = ([false; 2], false);
+    let (mut subscribed, mut frames_subscribed) = ([false; 3], false);
     let mut depth_lease = DepthLease::default();
     let mut run: Option<Run> = None;
     let mut poll = tokio::time::interval(CONFIG_POLL);
@@ -428,7 +442,13 @@ pub async fn supervise(ctx: PluginContext, cancel: Shutdown) {
         }
         if let Some(r) = &run {
             let same = desired.as_ref().is_ok_and(|d| *d == r.config);
-            if same && !r.rig_stale(&feeds.capture) {
+            let step = next_step(!same || r.rig_stale(&feeds.capture), feeds.fc.armed());
+            let waits = step == Step::Wait;
+            let was = std::mem::replace(&mut feeds.shared.view.lock().restart_waits, waits);
+            if waits && !was {
+                tracing::warn!("navigation config or rig changed in flight; applied once disarmed");
+            }
+            if step != Step::Restart {
                 continue;
             }
         }

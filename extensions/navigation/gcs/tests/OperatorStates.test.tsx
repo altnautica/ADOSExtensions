@@ -173,6 +173,24 @@ describe("diagnostics", () => {
     expect(diag.textContent).not.toContain("subscribe_denied");
   });
 
+  it.each([
+    ["restart_refused_no_fallback", "no other position source"],
+    ["restart_refused_no_ack", "did not confirm the switch"],
+    ["restart_refused_flow_in_use", "Optical flow is still engaged"],
+  ])("says why a change waits for the disarm: %s", (reason, words) => {
+    render(
+      <NavigationTab
+        ctx={harness().ctx}
+        firmware="ardupilot"
+        telemetryOverride={mkTelemetry({ degradedReasons: [reason] })}
+      />,
+    );
+    const text = screen.getByTestId("vn-diagnostics").textContent;
+    expect(text).toContain(words);
+    expect(text).toContain("after disarming");
+    expect(text).not.toContain(reason);
+  });
+
   it("hides the diagnostics row when nothing is wrong", () => {
     render(
       <NavigationTab

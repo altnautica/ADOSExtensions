@@ -10,16 +10,20 @@
 //! and the next attempt starts after a backoff that doubles from
 //! [`MIN_BACKOFF`] to [`MAX_BACKOFF`] and returns to the minimum after a run
 //! of at least [`HEALTHY_RUN`].
+//!
+//! Every run works in a new world frame, as does a run told to start over
+//! ([`super::world`]): each scan is sent with the number of the world it
+//! belongs to.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 #[cfg(unix)]
 use std::process::Stdio;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ados_mapping_protocol::capture::{PoseSource, VioHealth};
+use ados_mapping_protocol::capture::VioHealth;
 #[cfg(unix)]
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 #[cfg(unix)]
@@ -31,18 +35,15 @@ use tokio::process::Command;
 use tokio::sync::mpsc;
 
 use super::setup::{ensure_env, SetupError};
-use super::wire::{parse_line, ChildPose};
+use super::wire::set_world;
+use super::world::WorldPoses;
 use super::{Launcher, LidarCounters};
-use ados_mapping_pose::{diagonal_cov, se3, PoseEstimate, PoseQuality, PoseTrack};
+use ados_mapping_pose::fc_ekf::FcEkfPose;
+use ados_mapping_pose::{PoseQuality, PoseTrack};
 
 pub const MIN_BACKOFF: Duration = Duration::from_secs(1);
 pub const MAX_BACKOFF: Duration = Duration::from_secs(30);
 pub const HEALTHY_RUN: Duration = Duration::from_secs(60);
-/// Poses after a (re)start that are reported `Degraded` while the local map
-/// fills.
-pub const INIT_POSES: u32 = 3;
-/// `eig_min / eig_max` below this is a degenerate (corridor-like) scan.
-pub const DEGENERATE_RATIO: f64 = 0.05;
 
 /// How long the result reader may keep draining after the child exits.
 #[cfg(unix)]
@@ -72,80 +73,14 @@ impl ChildSpec {
     }
 }
 
-/// Nominal covariance by health: KISS-ICP reports none.
-pub fn nominal_cov(health: VioHealth) -> [f64; 36] {
-    match health {
-        VioHealth::Good => diagonal_cov(0.05, 0.01),
-        VioHealth::Degraded => diagonal_cov(0.5, 0.05),
-        VioHealth::Lost => diagonal_cov(5.0, 0.5),
-    }
-}
-
-fn mat4_mul(a: &[f64; 16], b: &[f64; 16]) -> [f64; 16] {
-    let (ra, ta) = se3::from_mat4(a);
-    let (rb, tb) = se3::from_mat4(b);
-    let t = se3::mat_vec(&ra, tb);
-    se3::to_mat4(
-        &se3::mat_mul(&ra, &rb),
-        [t[0] + ta[0], t[1] + ta[1], t[2] + ta[2]],
-    )
-}
-
-fn mat4_inv(m: &[f64; 16]) -> [f64; 16] {
-    let (r, t) = se3::from_mat4(m);
-    let rt = se3::transpose(&r);
-    let ti = se3::mat_vec(&rt, t);
-    se3::to_mat4(&rt, [-ti[0], -ti[1], -ti[2]])
-}
-
-/// `T_world_body` from the odometry's `T_w_l`.
-///
-/// The world frame is the body frame at the child's first scan:
-/// `T_world_w = T_body_lidar`, so `T_world_body = T_body_lidar * T_w_l *
-/// inv(T_body_lidar)` and the body starts at the origin with identity
-/// attitude.
-pub fn world_from_body(t_w_l: &[f64; 16], t_body_lidar: &[f64; 16]) -> [f64; 16] {
-    mat4_mul(&mat4_mul(t_body_lidar, t_w_l), &mat4_inv(t_body_lidar))
-}
-
-/// Health of one result, `seen` results into the run (1-based).
-pub fn health_of(p: &ChildPose, seen: u32) -> VioHealth {
-    match p.degeneracy_ratio() {
-        _ if seen <= INIT_POSES => VioHealth::Degraded,
-        Some(r) if r >= DEGENERATE_RATIO => VioHealth::Good,
-        _ => VioHealth::Degraded,
-    }
-}
-
-/// Apply one result line to the track; returns whether it was a pose.
-pub fn apply_line(track: &PoseTrack, t_body_lidar: &[f64; 16], seen: u32, line: &str) -> bool {
-    let Some(p) = parse_line(line) else {
-        tracing::debug!(line, "kiss_icp_live: unparsed line");
-        return false;
-    };
-    let health = health_of(&p, seen);
-    let (r, t) = se3::from_mat4(&world_from_body(&p.t_w_l, t_body_lidar));
-    track.set_quality(PoseQuality {
-        degeneracy_ratio: p.degeneracy_ratio(),
-        ..PoseQuality::default()
-    });
-    track.push(PoseEstimate {
-        t_ns: p.t_ns,
-        r,
-        t,
-        cov: nominal_cov(health),
-        source: PoseSource::Lidar,
-        health,
-        sigma_xy_m: None,
-        heading_ok: true,
-        health_reason: None,
-    });
-    true
-}
-
+/// The poses of a run that ended say nothing any more; the world they were in
+/// stays named until the next one has a pose.
 fn mark_down(track: &PoseTrack) {
     track.reset();
-    track.set_quality(PoseQuality::default());
+    track.set_quality(PoseQuality {
+        map_restarts: track.quality().map_restarts,
+        ..PoseQuality::default()
+    });
     track.set_health(VioHealth::Lost);
 }
 
@@ -155,10 +90,13 @@ pub async fn supervise(
     mut rx: mpsc::Receiver<Vec<u8>>,
     track: Arc<PoseTrack>,
     counters: Arc<LidarCounters>,
+    fc: FcEkfPose,
 ) {
     let mut backoff = MIN_BACKOFF;
+    // The world scans are sent in.
+    let world = Arc::new(AtomicU32::new(0));
+    mark_down(&track);
     loop {
-        mark_down(&track);
         let python = match spec.interpreter().await {
             Ok(p) => p,
             Err(e) => {
@@ -170,11 +108,12 @@ pub async fn supervise(
             }
         };
         let started = Instant::now();
-        match run_once(&spec, &python, &mut rx, &track).await {
+        match run_once(&spec, &python, &mut rx, &track, &world, &fc).await {
             Ok(status) => tracing::warn!(%status, "kiss_icp_live exited"),
             Err(e) => tracing::warn!(error = %e, "kiss_icp_live failed"),
         }
         mark_down(&track);
+        world.fetch_add(1, Ordering::AcqRel);
         counters.restarts.fetch_add(1, Ordering::Relaxed);
         if started.elapsed() >= HEALTHY_RUN {
             backoff = MIN_BACKOFF;
@@ -198,13 +137,10 @@ async fn idle(rx: &mut mpsc::Receiver<Vec<u8>>, backoff: Duration) {
 }
 
 #[cfg(unix)]
-async fn read_results(rd: impl AsyncRead + Unpin, track: Arc<PoseTrack>, t_body_lidar: [f64; 16]) {
+async fn read_results(rd: impl AsyncRead + Unpin, track: Arc<PoseTrack>, mut poses: WorldPoses) {
     let mut lines = BufReader::new(rd).lines();
-    let mut seen = 0u32;
     while let Ok(Some(line)) = lines.next_line().await {
-        if apply_line(&track, &t_body_lidar, seen.saturating_add(1), &line) {
-            seen = seen.saturating_add(1);
-        }
+        poses.on_line(&track, &line);
     }
 }
 
@@ -233,6 +169,8 @@ async fn run_once(
     python: &Path,
     rx: &mut mpsc::Receiver<Vec<u8>>,
     track: &Arc<PoseTrack>,
+    world: &Arc<AtomicU32>,
+    fc: &FcEkfPose,
 ) -> std::io::Result<ExitStatus> {
     let _ = std::fs::remove_file(&spec.socket);
     let listener = UnixListener::bind(&spec.socket)?;
@@ -267,7 +205,8 @@ async fn run_once(
             st = child.wait() => break st,
             acc = listener.accept(), if reader.is_none() => {
                 let (rd, wr) = acc?.0.into_split();
-                reader = Some(tokio::spawn(read_results(rd, track.clone(), spec.t_body_lidar)));
+                let poses = WorldPoses::new(spec.t_body_lidar, fc.clone(), world.clone());
+                reader = Some(tokio::spawn(read_results(rd, track.clone(), poses)));
                 conn = Some(wr);
             }
             _ = async { reader.as_mut().expect("guarded").await }, if reader.is_some() && !reader_done => {
@@ -276,7 +215,8 @@ async fn run_once(
                 tracing::warn!("kiss_icp_live closed its socket");
                 let _ = child.start_kill();
             }
-            Some(m) = rx.recv() => {
+            Some(mut m) = rx.recv() => {
+                set_world(&mut m, world.load(Ordering::Acquire));
                 if !send(&mut conn, &m).await {
                     let _ = child.start_kill();
                 }
@@ -302,6 +242,8 @@ async fn run_once(
     _python: &Path,
     _rx: &mut mpsc::Receiver<Vec<u8>>,
     _track: &Arc<PoseTrack>,
+    _world: &Arc<AtomicU32>,
+    _fc: &FcEkfPose,
 ) -> std::io::Result<ExitStatus> {
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,

@@ -12,8 +12,9 @@ use ados_protocol::voxmap::{ReadStatus, VoxSnapshot, VoxmapReader, VoxmapWriter,
 use ados_voxmap::{Pose, VoxMapConfig, VoxTier, VoxelState};
 
 use super::config::{Sensors, VoxmapSettings};
-use super::convert::{body_from_sensor, mount_pose};
+use super::convert::{body_from_sensor, mount_pose, quat_mul};
 use super::feeder::{Feeder, Input};
+use super::motion::BodyMotion;
 use super::queue::Queue;
 #[cfg(unix)]
 use super::{FeedOptions, TierName, VoxFeed};
@@ -44,16 +45,6 @@ fn identity_mount() -> Pose {
     mount_pose(&identity_mat())
 }
 
-fn qmul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
-    let ([aw, ax, ay, az], [bw, bx, by, bz]) = (a, b);
-    [
-        aw * bw - ax * bx - ay * by - az * bz,
-        aw * bx + ax * bw + ay * bz - az * by,
-        aw * by - ax * bz + ay * bw + az * bx,
-        aw * bz + ax * by - ay * bx + az * bw,
-    ]
-}
-
 /// A 3D LiDAR's view (forward-left-up) of a wall 5.1 m ahead (mid-voxel), 8 m wide, from
 /// the ground (2 m below the sensor) to 3 m over it, on a rosette-like
 /// pattern: -7..30 degrees of elevation, ±35 degrees of azimuth.
@@ -77,6 +68,7 @@ fn lidar(points: Vec<[f32; 3]>, sensor: Pose, planar: bool) -> Input {
     Input::Lidar {
         scan: scan(points),
         sensor,
+        motion: BodyMotion::default(),
         mount: identity_mount(),
         blocked: Vec::new(),
         planar,
@@ -115,6 +107,7 @@ fn returns_on_the_airframe_and_in_blocked_sectors_are_left_out() {
         // blocked sector.
         scan: scan(vec![[0.0, 0.0, -0.3], [0.2, 0.0, 0.0], [-2.0, 0.0, 0.0]]),
         sensor: Pose::at(AT),
+        motion: BodyMotion::default(),
         mount: identity_mount(),
         blocked: vec![[170.0, 190.0]],
         planar: false,
@@ -241,7 +234,7 @@ fn the_body_pose_comes_from_the_sensor_pose_and_the_mount() {
     let off = truth.rotate(mount.t);
     let sensor = Pose {
         t: [0, 1, 2].map(|a| truth.t[a] + off[a]),
-        q: qmul(truth.q, mount.q),
+        q: quat_mul(truth.q, mount.q),
     };
     // FRD yaw of the sensor: 30 - 90 degrees.
     let r = se3::matrix_from_quat(sensor.q.map(f64::from));
@@ -377,6 +370,7 @@ fn the_feed_thread_publishes_and_never_blocks_the_lidar_path() {
         tx.lidar(
             scan(cloud.clone()),
             &polar(AT),
+            BodyMotion::default(),
             identity_mat(),
             Vec::new(),
             false,
@@ -391,6 +385,7 @@ fn the_feed_thread_publishes_and_never_blocks_the_lidar_path() {
     tx.lidar(
         scan(cloud.clone()),
         &polar(AT),
+        BodyMotion::default(),
         identity_mat(),
         Vec::new(),
         true,

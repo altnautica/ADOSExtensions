@@ -62,7 +62,7 @@ use ados_scan2d::{
     UNMEASURED_FREE_LOST_S,
 };
 
-use super::lidar::supervise::{nominal_cov, world_from_body};
+use super::lidar::world::{nominal_cov, world_from_body};
 use ados_mapping_pose::lidar_scan::LidarScan;
 use ados_mapping_pose::{se3, PoseEstimate, PoseProvider, PoseQuality, PoseTrack};
 
@@ -336,8 +336,10 @@ fn run(
             restarts += 1;
             if unmeasured {
                 tracing::warn!(restarts, "nav_map_restarted_corridor_unmeasured");
-            } else {
+            } else if unconfirmed {
                 tracing::warn!(restarts, "nav_map_restarted_unconfirmed");
+            } else {
+                tracing::warn!(restarts, "nav_map_restarted_scan_gap");
             }
         }
         unmeasured = out.unmeasured_free_s > 0.0;
@@ -364,12 +366,6 @@ fn run(
         }
         let health = health_of(&out, slam.inserted_scans(), ratio);
         let (r, t) = se3::from_mat4(&world_from_body(&t_w_l(&out), &t_body_lidar));
-        track.set_quality(PoseQuality {
-            degeneracy_ratio: (out.score > 0.0).then_some(out.degeneracy),
-            heading_unconfirmed: out.heading_unconfirmed,
-            map_restarts: restarts,
-            ..PoseQuality::default()
-        });
         track.push(PoseEstimate {
             t_ns: out.t_ns,
             r,
@@ -380,6 +376,12 @@ fn run(
             sigma_xy_m: Some(out.sigma_xy_m),
             heading_ok: out.heading_ok,
             health_reason: reason_of(&out, slam.inserted_scans(), ratio),
+        });
+        track.set_quality(PoseQuality {
+            degeneracy_ratio: (out.score > 0.0).then_some(out.degeneracy),
+            heading_unconfirmed: out.heading_unconfirmed,
+            map_restarts: restarts,
+            ..PoseQuality::default()
         });
         counters.queued_scans.fetch_sub(1, Ordering::Release);
         counters.scans_processed.fetch_add(1, Ordering::Release);

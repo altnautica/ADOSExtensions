@@ -15,7 +15,9 @@
 //! GNSS: `GPS_RAW_INT` carries no boot time, so its fix is placed at its
 //! position in the stream. An estimate counts as GNSS-referenced
 //! ([`FcEkfPose::gnss_steady_at`]) once every `GPS_RAW_INT` since a time
-//! [`GNSS_SETTLE_MS`] earlier on the FC clock carried a 3D fix.
+//! [`GNSS_SETTLE_MS`] earlier on the FC clock carried a usable fix
+//! ([`crate::mavlink_msg::GpsFix::usable`]) with the EKF taking its position
+//! from GNSS ([`FcEkfPose::set_gnss_source`]).
 //!
 //! Time: the FC stamps `time_boot_ms`. The FC-to-host offset is the minimum of
 //! `arrival_mono − fc_time` over the last [`OFFSET_WINDOW`] messages (the
@@ -116,9 +118,6 @@ pub enum NavSample {
 /// Where [`NavSample`]s go: called on the MAVLink delivery thread, in
 /// arrival order, with no lock held. It must not block.
 pub type NavSink = Arc<dyn Fn(NavSample) + Send + Sync>;
-
-/// `GPS_FIX_TYPE_3D_FIX`.
-const FIX_3D: u8 = 3;
 
 /// The FC-to-host clock offset: the least `arrival − fc_time` over the last
 /// [`OFFSET_WINDOW`] messages, taken at once when it falls and followed at
@@ -273,8 +272,11 @@ struct FeedInner {
     cov: Option<[f64; POSE_COV_LEN]>,
     /// FC boot ms of the newest attitude or position.
     fc_ms: Option<u32>,
-    /// FC boot ms since which every `GPS_RAW_INT` has carried a 3D fix.
-    fix3d_since_ms: Option<u32>,
+    /// FC boot ms since which every `GPS_RAW_INT` has carried a usable fix.
+    fix_since_ms: Option<u32>,
+    /// The EKF takes its position from another source than GNSS
+    /// ([`FcEkfPose::set_gnss_source`]).
+    off_gnss: bool,
     /// `(host ns, steady)` at each estimate where GNSS steadiness changed,
     /// oldest first.
     gnss: VecDeque<(u64, bool)>,
@@ -452,8 +454,9 @@ impl FcEkfPose {
     }
 
     /// Whether the EKF position at host `t_ns` was GNSS-referenced: at the
-    /// newest estimate no later than `t_ns`, GNSS had held a 3D fix for
-    /// [`GNSS_SETTLE_MS`] on the FC clock. `false` before any estimate.
+    /// newest estimate no later than `t_ns`, GNSS had held a usable fix, and
+    /// the EKF had taken its position from it, for [`GNSS_SETTLE_MS`] on the
+    /// FC clock. `false` before any estimate.
     pub fn gnss_steady_at(&self, t_ns: u64) -> bool {
         let g = self.inner.lock();
         g.gnss
@@ -461,6 +464,39 @@ impl FcEkfPose {
             .rev()
             .find(|(t, _)| *t <= t_ns)
             .is_some_and(|(_, steady)| *steady)
+    }
+
+    /// Whether the EKF takes its horizontal position from GNSS, as whoever
+    /// switches its source sets knows it; taken to until told otherwise.
+    /// Away from GNSS its position references none however good the fix, and
+    /// the settle time starts over on the return.
+    pub fn set_gnss_source(&self, on_gnss: bool) {
+        let mut g = self.inner.lock();
+        g.off_gnss = !on_gnss;
+        if g.off_gnss {
+            g.fix_since_ms = None;
+        }
+    }
+
+    /// The FC attitude `R_ned_frd` at host `t_ns`, interpolated between the
+    /// attitudes around it; `None` further than
+    /// [`crate::pose::MAX_EXTRAPOLATION_NS`] outside the last second kept.
+    pub fn attitude_at(&self, t_ns: u64) -> Option<[f64; 9]> {
+        let around = self.attitudes_around(t_ns, t_ns);
+        let after = around.partition_point(|&(t, _)| t <= t_ns);
+        if let (Some((t0, r0)), Some((t1, r1))) = (
+            after.checked_sub(1).map(|i| around[i]),
+            around.get(after).copied(),
+        ) {
+            let s = (t_ns - t0) as f64 / (t1 - t0) as f64;
+            let q = se3::slerp(se3::quat_from_matrix(&r0), se3::quat_from_matrix(&r1), s);
+            return Some(se3::matrix_from_quat(q));
+        }
+        around
+            .iter()
+            .min_by_key(|(t, _)| t.abs_diff(t_ns))
+            .filter(|(t, _)| t.abs_diff(t_ns) <= crate::pose::MAX_EXTRAPOLATION_NS)
+            .map(|&(_, r)| r)
     }
 
     /// The EKF's horizontal position in its own local frame
@@ -620,9 +656,9 @@ impl FcEkfPose {
                 }
                 None
             }
-            FcMessage::GpsFix(fix) => {
-                g.fix3d_since_ms = if fix >= FIX_3D {
-                    g.fix3d_since_ms.or(g.fc_ms)
+            FcMessage::Gps(fix) => {
+                g.fix_since_ms = if fix.usable() && !g.off_gnss {
+                    g.fix_since_ms.or(g.fc_ms)
                 } else {
                     None
                 };
@@ -667,7 +703,7 @@ fn pair_estimate(g: &mut FeedInner, p: &LocalPositionNed) -> Option<PoseEstimate
         .host_ns(fc_ns(p.time_boot_ms))
         .expect("offset noted before pairing");
     let steady = g
-        .fix3d_since_ms
+        .fix_since_ms
         .is_some_and(|s| p.time_boot_ms.saturating_sub(s) >= GNSS_SETTLE_MS);
     if g.gnss.back().map(|(_, s)| *s) != Some(steady) {
         g.gnss.push_back((t_ns, steady));
@@ -925,6 +961,50 @@ mod tests {
         );
         step(2 * GNSS_SETTLE_MS + 400);
         assert!(p.gnss_steady_at(host(2 * GNSS_SETTLE_MS + 400)));
+    }
+
+    /// A fix the receiver itself calls 8 m wide, and any fix while the EKF
+    /// flies on another source, references nothing, and the settle time
+    /// starts over after each.
+    #[test]
+    fn gnss_is_steady_only_on_an_accurate_fix_the_ekf_flies_on() {
+        let p = FcEkfPose::new();
+        let host = |ms: u32| 1_000_000_000 + ms as u64 * 1_000_000;
+        let step = |ms: u32, h_acc_mm: u32| {
+            let mut b = vec![0u8; 38];
+            b[28] = 3;
+            b[34..38].copy_from_slice(&h_acc_mm.to_le_bytes());
+            p.on_frame(&att(ms, [1.0, 0.0, 0.0, 0.0]), host(ms));
+            p.on_frame(&frame_v2(crate::mavlink_msg::MSG_GPS_RAW_INT, &b), host(ms));
+            p.on_frame(&pos(ms, [0.0; 3]), host(ms));
+            p.gnss_steady_at(host(ms))
+        };
+        let hold = |from: u32| (0..=16).fold(false, |_, k| step(from + k * 1_000, 1_500));
+        assert!(hold(0));
+        assert!(!step(17_000, 8_000), "the accuracy collapsed");
+        assert!(!step(18_000, 1_500), "the settle time starts over");
+        assert!(hold(19_000));
+        p.set_gnss_source(false);
+        assert!(!hold(40_000), "the EKF flies on another source");
+        p.set_gnss_source(true);
+        assert!(!step(60_000, 1_500), "the settle time starts over");
+        assert!(hold(61_000));
+    }
+
+    /// The attitude at a past instant lies between the two reported around
+    /// it, and none is given far outside them.
+    #[test]
+    fn the_attitude_at_a_past_instant_is_interpolated() {
+        let p = FcEkfPose::new();
+        for (ms, pitch) in [(1_000u32, 0.0f32), (1_100, 0.2)] {
+            let (s, c) = (pitch / 2.0).sin_cos();
+            p.on_frame(&att(ms, [c, 0.0, s, 0.0]), u64::from(ms) * 1_000_000);
+        }
+        let pitch = |ms: u64| p.attitude_at(ms * 1_000_000).map(|r| (-r[6]).asin());
+        assert!((pitch(1_050).expect("between") - 0.1).abs() < 1e-6);
+        assert!((pitch(1_140).expect("just past the newest") - 0.2).abs() < 1e-6);
+        assert_eq!(pitch(1_200), None);
+        assert_eq!(pitch(900), None);
     }
 
     /// The samples a sink receives, in order.

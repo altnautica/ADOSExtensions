@@ -128,7 +128,7 @@ async fn a_uv_launcher_provisions_once_then_runs_the_environment() {
         ..config(dir.path(), "mid360")
     };
     let env = cfg.work_dir.join(ENV_DIR);
-    let pose = LidarPose::spawn(cfg).unwrap();
+    let pose = LidarPose::spawn(cfg, FcEkfPose::new()).unwrap();
     let runs = || {
         std::fs::read_to_string(proj.join("runs.txt"))
             .map(|s| s.lines().count())
@@ -154,12 +154,12 @@ async fn a_failing_sync_keeps_the_provider_lost_and_retries() {
     let dir = tempfile::tempdir().unwrap();
     let (proj, uv) = project(dir.path());
     std::fs::write(proj.join("FAIL"), "").unwrap();
-    let pose = LidarPose::spawn(LidarPoseConfig {
+    let cfg = LidarPoseConfig {
         launcher: Launcher::Uv(uv),
         project_dir: proj,
         ..config(dir.path(), "mid360")
-    })
-    .unwrap();
+    };
+    let pose = LidarPose::spawn(cfg, FcEkfPose::new()).unwrap();
     // First attempt at once, the second after the 1 s backoff.
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline && pose.stats().setup_failures < 2 {

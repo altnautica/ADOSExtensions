@@ -30,10 +30,11 @@ use std::time::Duration;
 
 use ados_mapping_protocol::offload::OffloadDetectionBatch;
 use ados_offload::OffloadMode;
+use ados_protocol::rtsp_read::RtspReadKey;
 use anyhow::{anyhow, Result};
-use tokio::sync::{mpsc, watch, Notify};
+use tokio::sync::{mpsc, Notify};
 
-use crate::offload_bridge::{CameraGeometry, DetectionPublisher, OffloadReturnBridge};
+use crate::offload_bridge::{DetectionPublisher, OffloadReturnBridge};
 use crate::offload_client::stream_offload_detections;
 use crate::ComputeClient;
 use ados_mapping_protocol::compute::ComputeJobKind;
@@ -64,6 +65,9 @@ pub struct OrchestratorConfig {
     pub camera_id: String,
     /// The drone's live RTSP feed the node pulls (e.g. `rtsp://localhost:8554/main`).
     pub rtsp_url: String,
+    /// The password the node reads that feed with; `None` for a feed on the
+    /// node's own machine.
+    pub rtsp_key: Option<RtspReadKey>,
     /// The camera's frame size, so the node decodes fixed RGB24 frames.
     pub width: u32,
     pub height: u32,
@@ -80,9 +84,6 @@ pub struct OrchestratorConfig {
     /// Where each converted batch is republished: the drone's local
     /// `vision.detection` bus.
     pub publisher: Arc<dyn DetectionPublisher>,
-    /// The offloaded camera's geometry, as its frame descriptors carry it;
-    /// each returned batch is stamped with the value current when it lands.
-    pub camera_geometry: watch::Receiver<CameraGeometry>,
 }
 
 impl OrchestratorConfig {
@@ -102,6 +103,7 @@ impl OrchestratorConfig {
             session_id: session_id.into(),
             camera_id: camera_id.into(),
             rtsp_url: rtsp_url.into(),
+            rtsp_key: None,
             width,
             height,
             mode: OffloadMode::VisionOnly,
@@ -109,15 +111,28 @@ impl OrchestratorConfig {
             pose_budget_ms: target_budget_ms,
             model_id: "offload".into(),
             publisher,
-            camera_geometry: watch::channel(CameraGeometry::default()).1,
         }
     }
 
-    /// Follow the offloaded camera's geometry (its roster field of view and
-    /// mount pitch) so every republished batch carries it.
-    pub fn with_camera_geometry(mut self, geometry: watch::Receiver<CameraGeometry>) -> Self {
-        self.camera_geometry = geometry;
+    /// Give the node the password it reads the feed with.
+    pub fn with_rtsp_key(mut self, key: Option<RtspReadKey>) -> Self {
+        self.rtsp_key = key;
         self
+    }
+
+    /// The submitted job's params.
+    fn job_params(&self) -> serde_json::Value {
+        let mut session = serde_json::json!({
+            "id": self.session_id,
+            "rtsp_url": self.rtsp_url,
+            "camera_id": self.camera_id,
+            "width": self.width,
+            "height": self.height,
+        });
+        if let Some(key) = &self.rtsp_key {
+            session["rtsp_key"] = key.secret().into();
+        }
+        serde_json::json!({ "session": session })
     }
 }
 
@@ -160,15 +175,7 @@ pub async fn run_offload_orchestrator(
 
     // 1 + 2: submit the streaming-session job so the node starts the session.
     let client = ComputeClient::new(base_url.clone(), credential.clone());
-    let params = serde_json::json!({
-        "session": {
-            "id": cfg.session_id,
-            "rtsp_url": cfg.rtsp_url,
-            "camera_id": cfg.camera_id,
-            "width": cfg.width,
-            "height": cfg.height,
-        }
-    });
+    let params = cfg.job_params();
     match client
         .submit_job(
             // No dataset (the session consumes the live RTSP feed, not a stored
@@ -237,7 +244,6 @@ async fn drain_into_bridge(
         tokio::select! {
             maybe = det_rx.recv() => match maybe {
                 Some(batch) => {
-                    bridge.set_geometry(*cfg.camera_geometry.borrow());
                     let (db, _status) = bridge.ingest(&batch, now_ms());
                     // A publish fault is logged and the next batch is tried
                     // again; a returned box is never dropped silently past a log.
@@ -317,48 +323,23 @@ mod tests {
         assert_eq!(cfg.pose_budget_ms, 1000);
     }
 
-    #[tokio::test]
-    async fn a_returned_batch_carries_the_camera_geometry_current_when_it_lands() {
-        struct Keep(std::sync::Mutex<Vec<DetectionBatch>>);
+    #[test]
+    fn the_submit_carries_the_feed_password_beside_the_url_when_there_is_one() {
+        struct Nowhere;
         #[async_trait::async_trait]
-        impl DetectionPublisher for Keep {
-            async fn publish(&self, batch: &DetectionBatch) -> Result<()> {
-                self.0.lock().unwrap().push(batch.clone());
+        impl DetectionPublisher for Nowhere {
+            async fn publish(&self, _: &DetectionBatch) -> Result<()> {
                 Ok(())
             }
         }
-        let keep = Arc::new(Keep(std::sync::Mutex::new(Vec::new())));
-        let (geo_tx, geo_rx) = watch::channel(CameraGeometry::default());
-        let cfg = OrchestratorConfig::vision_only(
-            "s1",
-            "front",
-            "rtsp://localhost:8554/main",
-            1280,
-            720,
-            1000,
-            keep.clone(),
-        )
-        .with_camera_geometry(geo_rx);
-        let (tx, rx) = mpsc::channel(4);
-        let batch = |seq| OffloadDetectionBatch::new("s1", "front", seq, 1000, 1280, 720, vec![]);
-        tx.send(batch(1)).await.unwrap();
-        let drain = tokio::spawn(async move {
-            drain_into_bridge(&cfg, rx, Arc::new(Notify::new())).await;
-        });
-        while keep.0.lock().unwrap().is_empty() {
-            tokio::task::yield_now().await;
-        }
-        // The first frame descriptor arrives after the session opened.
-        geo_tx.send_replace(CameraGeometry {
-            hfov_deg: Some(62.2),
-            mount_pitch_deg: Some(-90.0),
-        });
-        tx.send(batch(2)).await.unwrap();
-        drop(tx);
-        drain.await.unwrap();
-        let got = keep.0.lock().unwrap();
-        assert_eq!((got[0].hfov_deg, got[0].mount_pitch_deg), (None, None));
-        assert_eq!(got[1].hfov_deg, Some(62.2));
-        assert_eq!(got[1].mount_pitch_deg, Some(-90.0));
+        let url = "rtsp://192.168.1.50:8554/main";
+        let cfg =
+            OrchestratorConfig::vision_only("s1", "front", url, 1280, 720, 1000, Arc::new(Nowhere));
+        assert!(cfg.job_params()["session"].get("rtsp_key").is_none());
+
+        let key = RtspReadKey::derive("pairing-key");
+        let params = cfg.with_rtsp_key(Some(key.clone())).job_params();
+        assert_eq!(params["session"]["rtsp_url"], url);
+        assert_eq!(params["session"]["rtsp_key"], key.secret());
     }
 }

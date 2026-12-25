@@ -14,10 +14,12 @@
 //! with its origin where the estimator initialised and an arbitrary yaw; it
 //! is used as the session's local world frame (no geo anchor). The provider
 //! publishes `T_world_body = T_w_i * inv(T_body_imu)`. Each restart starts a
-//! new world frame, so the [`PoseTrack`] is reset on every restart.
+//! new world frame, so the [`PoseTrack`] is reset on every restart and the
+//! restarts are counted in `quality().map_restarts`.
 //!
 //! Health: `Lost` while the child is down or reports `lost`, `Degraded` while
-//! it initialises, `Good` while tracking. `quality().tracked_features` is the
+//! it initialises, `Good` while tracking; a restarted child is `Lost` until
+//! its first [`supervise::SEAT_STATES`] tracking states. `quality().tracked_features` is the
 //! optical-flow feature count of the left image.
 
 pub mod calib;
@@ -26,7 +28,7 @@ pub mod supervise;
 pub mod wire;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 #[cfg(all(test, unix))]
 mod tests_run;
 

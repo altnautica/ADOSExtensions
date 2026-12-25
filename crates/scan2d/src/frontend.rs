@@ -219,6 +219,14 @@ const RESTART_EMPTY_SCANS: usize = 15;
 const RESTART_MOVED_M: f64 = 3.0;
 const RESTART_MAX_NS: u64 = 5_000_000_000;
 
+/// Scans further apart than this start the map over
+/// ([`PoseOut::map_restarted`]). The motion prior would carry the pose at the
+/// last velocity through the whole gap, whatever the drone did (a vehicle
+/// that lost its LiDAR brakes), and the match searches only a small window
+/// around the prior, so the scan would lock into the old map wherever the
+/// prior ended.
+const SCAN_GAP_NS: u64 = 500_000_000;
+
 /// A heading a gap in the IMU left unmeasured ([`LocalSlam::suspect`]).
 #[derive(Debug, Clone)]
 struct Suspect {
@@ -402,7 +410,9 @@ pub struct PoseOut {
     ///   heading was suspect;
     /// - or the scans measure a direction again that went unmeasured long
     ///   enough to lose the pose ([`UNMEASURED_FREE_LOST_S`]), so the old
-    ///   map froze wherever the stretch left it.
+    ///   map froze wherever the stretch left it;
+    /// - or more than [`SCAN_GAP_NS`] passed since the scan before: the pose
+    ///   is where that one left it, turned by the gyro.
     ///
     /// The caller places the new map (from the flight controller, while it
     /// does not fuse this pose); [`LocalSlam::inserted_scans`] counts from
@@ -726,6 +736,24 @@ impl LocalSlam {
         self.flow_track.clear();
         self.flow_disagrees = false;
         self.flow_agree_since = None;
+    }
+
+    /// Start the map over at a scan [`SCAN_GAP_NS`] or more after the last:
+    /// the pose holds its last position at the gyro's `heading`, for the
+    /// caller to place. The velocity it had fades over the gap as it does
+    /// along a direction nothing measures.
+    fn start_over_after_gap(&mut self, t: u64, heading: f64) {
+        let Some((t1, p, h)) = self.last else { return };
+        self.heading_unmeasured();
+        self.placed = None;
+        let fade = (-(t.saturating_sub(t1) as f64 * 1e-9) / COAST_TAU_S).exp();
+        self.restart_vel = Some(self.confirmed_vel.map(|v| v * fade));
+        let turn = if self.att.has_data() {
+            heading - h
+        } else {
+            0.0
+        };
+        self.last = Some((t, Pose2::new(p.x, p.y, p.th + turn), heading));
     }
 
     /// The gap in the IMU that ended at `end_ns` after `len_ns` left the
@@ -1090,26 +1118,29 @@ impl LocalSlam {
             _ => t,
         });
         let span_ns = input.t_offset_ns.iter().copied().max().unwrap_or(0) as u64;
+        let before = self.last.map(|(t1, _, _)| t1);
+        let scan_gap = before.is_some_and(|t1| t.saturating_sub(t1) > SCAN_GAP_NS);
+        if scan_gap {
+            self.start_over_after_gap(t, heading);
+        }
         let (mut prior, mut velocity, yaw_rate, mut prior_vel, mut flow) =
             self.predict(t, heading, span_ns);
         // Whether the gyro measured the turn since the reference scan: a gap
         // in the IMU bridges it with a guess. Scans before the first sample
         // are no gap: the heading starts there, and nothing was lost.
-        let measured = !gyro
-            || self
-                .last
-                .is_none_or(|(t1, _, _)| self.att.measured_since(t1));
-        if !measured {
+        let measured = !gyro || before.is_none_or(|t1| self.att.measured_since(t1));
+        // A map just started over holds no heading to re-confirm one with.
+        if !measured && !scan_gap {
             if let Some((end_ns, len_ns)) = self.att.last_gap() {
                 self.suspect(t, prior, end_ns, len_ns);
             }
         }
         let fc_now = self.fc_position_near(t);
-        let restarted = self
+        let exhausted = self
             .suspect
             .as_ref()
             .is_some_and(|s| s.exhausted(t, Vector2::new(prior.x, prior.y), fc_now));
-        if restarted {
+        if exhausted {
             self.heading_unmeasured();
             self.placed = None;
             // The scan that starts the map over is the new map's first, and
@@ -1161,7 +1192,7 @@ impl LocalSlam {
             sigma_xy_m: SIGMA_MATCHED_M,
             heading_ok: false,
             heading_unconfirmed: false,
-            map_restarted: restarted,
+            map_restarted: exhausted || scan_gap,
             unmeasured_free_s: 0.0,
             flow_disagrees: false,
             flow_unjudged: false,

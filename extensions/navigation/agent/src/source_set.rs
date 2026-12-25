@@ -148,6 +148,12 @@ impl SourceSwitch {
         self.active
     }
 
+    /// Take `set` for the one commanded last: it was commanded past the
+    /// machine ([`crate::hand_back`]).
+    pub fn set_active(&mut self, set: Option<u8>) {
+        self.active = set;
+    }
+
     /// Why the current set is held although a switch was wanted.
     pub fn hold(&self) -> Option<SourceHold> {
         self.hold

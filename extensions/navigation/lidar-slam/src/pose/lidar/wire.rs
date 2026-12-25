@@ -4,29 +4,37 @@
 //! Capture -> child, one frame per scan, little-endian:
 //!
 //! ```text
-//! u32  len            bytes after this field (= 12 + 16 * n)
+//! u32  len            bytes after this field (= 16 + 16 * n)
 //! u64  t_ns           host monotonic ns of the first point
 //! u32  n              point count
+//! u32  world          the world frame the scan belongs to
 //! f32  xyz[n][3]      points, metres, LiDAR frame
 //! u32  t_offset[n]    per-point ns after t_ns
 //! ```
 //!
+//! The child starts over (a new map, and its pose back at the identity) on
+//! the first scan of a `world` other than the one before.
+//!
 //! Child -> capture, one JSON object per line:
-//! `{"t_ns": u64, "T_w_l": [16 f64, row-major], "eig": [3 f64, ascending], "n": u32}`.
+//! `{"t_ns": u64, "T_w_l": [16 f64, row-major], "eig": [3 f64, ascending],
+//! "n": u32, "inliers": f64, "world": u32}`.
 //! `t_ns` is the scan's last point (KISS-ICP deskews to the scan end),
 //! `T_w_l` the LiDAR pose in the odometry frame (the LiDAR frame at the first
-//! scan), `eig` the translational ICP Hessian eigenvalues over `n`
-//! correspondences.
+//! scan of `world`), `eig` the translational ICP Hessian eigenvalues over `n`
+//! correspondences, and `inliers` the share of the scan that lies on the map.
 
 use serde::Deserialize;
 
 use ados_mapping_pose::lidar_scan::LidarScan;
 
 /// Bytes after the length field before the point data.
-const HEAD_LEN: usize = 12;
+const HEAD_LEN: usize = 16;
+/// Where a frame's `world` is.
+const WORLD_AT: std::ops::Range<usize> = 16..20;
 
-/// Append the frame of `scan` to `out`; returns false (nothing written) for
-/// a scan whose per-point vectors disagree in length.
+/// Append the frame of `scan` to `out`, in world 0 until [`set_world`];
+/// returns false (nothing written) for a scan whose per-point vectors
+/// disagree in length.
 pub fn encode_scan(scan: &LidarScan, out: &mut Vec<u8>) -> bool {
     let n = scan.points.len();
     if scan.t_offset_ns.len() != n || u32::try_from(n).is_err() {
@@ -40,6 +48,7 @@ pub fn encode_scan(scan: &LidarScan, out: &mut Vec<u8>) -> bool {
     out.extend_from_slice(&len.to_le_bytes());
     out.extend_from_slice(&scan.t_ns.to_le_bytes());
     out.extend_from_slice(&(n as u32).to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
     for p in &scan.points {
         for c in p {
             out.extend_from_slice(&c.to_le_bytes());
@@ -51,6 +60,11 @@ pub fn encode_scan(scan: &LidarScan, out: &mut Vec<u8>) -> bool {
     true
 }
 
+/// Name the world the scan of `frame` ([`encode_scan`]) belongs to.
+pub fn set_world(frame: &mut [u8], world: u32) {
+    frame[WORLD_AT].copy_from_slice(&world.to_le_bytes());
+}
+
 /// One odometry result.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ChildPose {
@@ -59,6 +73,8 @@ pub struct ChildPose {
     pub t_w_l: [f64; 16],
     pub eig: [f64; 3],
     pub n: u32,
+    pub inliers: f64,
+    pub world: u32,
 }
 
 impl ChildPose {

@@ -55,6 +55,7 @@ use crate::external_nav::COMPONENT_EXTNAV;
 use crate::fc_nav::FcNavSink;
 use crate::flow::GyroReading;
 use crate::framing::{frame_to_gray, GrayImage};
+use crate::hand_back::RestartGate;
 use crate::health::{CompanionState, HealthSnapshot};
 use crate::imu::{ImuBuffer, TimeAligner};
 use crate::live_config;
@@ -113,11 +114,6 @@ impl Plugin for NavigationPlugin {
             );
         }
         let cfg = cfg.for_profile(profile.as_deref());
-        self.tasks.push(live_config::spawn_config_watch(
-            ctx,
-            self.static_config.clone(),
-            merged,
-        ));
 
         let mode = cfg.effective_mode();
         let mut components = vec![COMPONENT_OF];
@@ -140,6 +136,13 @@ impl Plugin for NavigationPlugin {
             fc_param_values: Arc::new(Mutex::new(BTreeMap::new())),
             fc_nav: Arc::new(FcNavSink::default()),
         };
+        let restart = Arc::new(RestartGate::default());
+        self.tasks.push(live_config::spawn_config_watch(
+            ctx,
+            self.static_config.clone(),
+            live_config::RestartWatch::new(merged, mode, restart.clone()),
+            sinks.fc_nav.clone(),
+        ));
         let emit_errors = Arc::new(AtomicU64::new(0));
         let router = Arc::new(ComponentRouter::new(
             SENSOR_ID,
@@ -196,6 +199,7 @@ impl Plugin for NavigationPlugin {
                 fc_params: sinks.fc_params.clone(),
                 engaged: mode != Mode::Off,
                 publish_now: publish_now.clone(),
+                restart: restart.clone(),
             },
         ));
 
@@ -226,6 +230,7 @@ impl Plugin for NavigationPlugin {
                     router,
                     shared,
                     health: self.health.clone(),
+                    restart,
                     companion,
                 }));
         } else {

@@ -144,6 +144,13 @@ function RangefinderRow({ telemetry, t, gate }: RowProps): JSX.Element {
   );
 }
 
+/** Why a change of the settings waits for the disarm, by the agent's key. */
+const RESTART_REFUSED: Record<string, string> = {
+  restart_refused_no_fallback: "navigation.diagnostics.restartNoFallback",
+  restart_refused_no_ack: "navigation.diagnostics.restartNoAck",
+  restart_refused_flow_in_use: "navigation.diagnostics.restartFlowInUse",
+};
+
 /** What the agent could not wire or send, in words. */
 function diagnosticLines(telemetry: NavigationTelemetry, t: TFn): string[] {
   const lines: string[] = [];
@@ -159,6 +166,8 @@ function diagnosticLines(telemetry: NavigationTelemetry, t: TFn): string[] {
       lines.push(tr(t, "navigation.diagnostics.mavlinkDenied", { msg: name }));
     } else if (kind === "event_subscribe_denied") {
       lines.push(tr(t, "navigation.diagnostics.eventDenied", { topic: name }));
+    } else if (RESTART_REFUSED[kind]) {
+      lines.push(tr(t, RESTART_REFUSED[kind]));
     } else {
       lines.push(tr(t, "navigation.diagnostics.other", { reason }));
     }

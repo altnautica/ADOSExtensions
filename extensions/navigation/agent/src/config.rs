@@ -185,10 +185,11 @@ pub const NO_FC_PROFILE: &str = "visor";
 pub struct NavigationConfig {
     pub mode: Mode,
     /// Whether the estimator is engaged. When false the effective mode is
-    /// `Off`: the pipeline runs the null estimator and emits no flow, so
-    /// the flight controller falls back to its own estimator sources. The
+    /// `Off`: the pipeline runs the null estimator and emits no flow. The
     /// engage Skill writes this per-drone key so the operator engages and
-    /// disengages navigation without changing the configured `mode`.
+    /// disengages navigation without changing the configured `mode`; while
+    /// armed the flight controller is switched to its fallback source set
+    /// before it takes effect ([`crate::hand_back`]).
     pub active: bool,
     pub camera: CameraConfig,
     pub rangefinder: RangefinderConfig,

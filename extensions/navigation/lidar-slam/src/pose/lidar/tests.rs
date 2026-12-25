@@ -6,15 +6,14 @@ use ados_capture_contract::Rig;
 use ados_mapping_protocol::capture::VioHealth;
 use serde_json::json;
 
-use super::supervise::{apply_line, health_of, world_from_body};
-use super::wire::{encode_scan, parse_line, ChildPose};
+use super::wire::{encode_scan, parse_line, set_world, ChildPose};
 use super::*;
+use ados_mapping_pose::se3;
 #[cfg(unix)]
 use ados_mapping_pose::PoseProvider;
-use ados_mapping_pose::{se3, PoseTrack};
 
 /// `T_body_lidar`: LiDAR yawed +90 deg about body z, 0.1 m forward, 0.2 m up.
-const T_BODY_LIDAR: [f64; 16] = [
+pub(super) const T_BODY_LIDAR: [f64; 16] = [
     0.0, -1.0, 0.0, 0.1, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.2, 0.0, 0.0, 0.0, 1.0,
 ];
 
@@ -36,15 +35,29 @@ pub(super) fn rig() -> Rig {
     .expect("rig")
 }
 
-fn translate(x: f64, y: f64, z: f64) -> [f64; 16] {
+pub(super) fn translate(x: f64, y: f64, z: f64) -> [f64; 16] {
     se3::to_mat4(&se3::IDENTITY, [x, y, z])
 }
 
-fn pose_line(t_ns: u64, t_w_l: [f64; 16], eig: [f64; 3], n: u32) -> String {
-    json!({ "t_ns": t_ns, "T_w_l": t_w_l, "eig": eig, "n": n }).to_string()
+/// The child's answer in `world`, all of the scan on the map.
+pub(super) fn answer(t_ns: u64, t_w_l: [f64; 16], world: u32) -> ChildPose {
+    ChildPose {
+        t_ns,
+        t_w_l,
+        eig: [1.0, 2.0, 4.0],
+        n: 500,
+        inliers: 1.0,
+        world,
+    }
 }
 
-pub(super) fn scan(t_ns: u64, n: usize) -> LidarScan {
+pub(super) fn line(p: &ChildPose) -> String {
+    json!({ "t_ns": p.t_ns, "T_w_l": p.t_w_l, "eig": p.eig, "n": p.n,
+            "inliers": p.inliers, "world": p.world })
+    .to_string()
+}
+
+pub(crate) fn scan(t_ns: u64, n: usize) -> LidarScan {
     LidarScan {
         sensor_id: "mid360".into(),
         t_ns,
@@ -58,13 +71,15 @@ pub(super) fn scan(t_ns: u64, n: usize) -> LidarScan {
 fn scan_frame_layout() {
     let mut out = Vec::new();
     assert!(encode_scan(&scan(77, 2), &mut out));
-    assert_eq!(out.len(), 4 + 12 + 16 * 2);
-    assert_eq!(&out[0..4], &44u32.to_le_bytes());
+    set_world(&mut out, 5);
+    assert_eq!(out.len(), 4 + 16 + 16 * 2);
+    assert_eq!(&out[0..4], &48u32.to_le_bytes());
     assert_eq!(&out[4..12], &77u64.to_le_bytes());
     assert_eq!(&out[12..16], &2u32.to_le_bytes());
-    assert_eq!(&out[16..20], &0.0f32.to_le_bytes());
-    assert_eq!(&out[28..32], &1.0f32.to_le_bytes()); // point 1 x
-    assert_eq!(&out[44..48], &1_000u32.to_le_bytes()); // offset 1
+    assert_eq!(&out[16..20], &5u32.to_le_bytes());
+    assert_eq!(&out[20..24], &0.0f32.to_le_bytes());
+    assert_eq!(&out[32..36], &1.0f32.to_le_bytes()); // point 1 x
+    assert_eq!(&out[48..52], &1_000u32.to_le_bytes()); // offset 1
     let mut bad = scan(1, 3);
     bad.t_offset_ns.pop();
     let mut none = Vec::new();
@@ -74,67 +89,20 @@ fn scan_frame_layout() {
 
 #[test]
 fn result_lines_parse() {
-    let p = parse_line(&pose_line(
-        5,
-        translate(1.0, 0.0, 0.0),
-        [0.5, 2.0, 4.0],
-        900,
-    ))
-    .unwrap();
-    assert_eq!(p.t_ns, 5);
+    let want = ChildPose {
+        eig: [0.5, 2.0, 4.0],
+        ..answer(5, translate(1.0, 0.0, 0.0), 2)
+    };
+    let p = parse_line(&line(&want)).unwrap();
+    assert_eq!(p, want);
     assert_eq!(p.degeneracy_ratio(), Some(0.125));
-    let none = ChildPose { n: 0, ..p.clone() };
+    let none = ChildPose { n: 0, ..p };
     assert_eq!(none.degeneracy_ratio(), None);
     assert!(parse_line("{\"t_ns\":1}").is_none());
     assert!(parse_line("kiss_icp_live: hello").is_none());
 }
 
-#[test]
-fn world_is_the_body_frame_at_the_first_scan() {
-    let w = world_from_body(&se3::to_mat4(&se3::IDENTITY, [0.0; 3]), &T_BODY_LIDAR);
-    let (r, t) = se3::from_mat4(&w);
-    assert!(se3::rotation_angle_between(&r, &se3::IDENTITY) < 1e-12);
-    assert!(t.iter().all(|v| v.abs() < 1e-12), "{t:?}");
-    // 1 m along the LiDAR's x axis is 1 m along body y.
-    let (r, t) = se3::from_mat4(&world_from_body(&translate(1.0, 0.0, 0.0), &T_BODY_LIDAR));
-    assert!(se3::rotation_angle_between(&r, &se3::IDENTITY) < 1e-12);
-    assert!((t[0]).abs() < 1e-12 && (t[1] - 1.0).abs() < 1e-12 && t[2].abs() < 1e-12);
-}
-
-#[test]
-fn health_follows_init_and_degeneracy() {
-    let good = parse_line(&pose_line(
-        1,
-        translate(0.0, 0.0, 0.0),
-        [1.0, 2.0, 4.0],
-        500,
-    ))
-    .unwrap();
-    let corridor = ChildPose {
-        eig: [0.01, 3.0, 4.0],
-        ..good.clone()
-    };
-    let empty = ChildPose {
-        n: 0,
-        ..good.clone()
-    };
-    assert_eq!(health_of(&good, 1), VioHealth::Degraded);
-    assert_eq!(health_of(&good, 4), VioHealth::Good);
-    assert_eq!(health_of(&corridor, 10), VioHealth::Degraded);
-    assert_eq!(health_of(&empty, 10), VioHealth::Degraded);
-
-    let track = PoseTrack::new();
-    let line = pose_line(1_000, translate(2.0, 0.0, 0.0), [0.01, 3.0, 4.0], 800);
-    assert!(apply_line(&track, &T_BODY_LIDAR, 10, &line));
-    assert!(!apply_line(&track, &T_BODY_LIDAR, 11, "not json"));
-    let est = track.latest().unwrap();
-    assert_eq!(est.health, VioHealth::Degraded);
-    assert_eq!(est.source, PoseSource::Lidar);
-    assert!((est.t[1] - 2.0).abs() < 1e-12);
-    assert_eq!(track.quality().degeneracy_ratio, Some(0.0025));
-}
-
-pub(super) fn config(dir: &Path, lidar_id: &str) -> LidarPoseConfig {
+pub(crate) fn config(dir: &Path, lidar_id: &str) -> LidarPoseConfig {
     let rig = rig();
     let model = rig.sensors[0].lidar.clone().expect("lidar model");
     LidarPoseConfig {
@@ -170,7 +138,7 @@ fn kiss_ranges_come_from_the_lidar_model() {
 async fn spawn_rejects_unknown_or_non_lidar_sensors() {
     let dir = tempfile::tempdir().unwrap();
     for id in ["nope", "cam"] {
-        match LidarPose::spawn(config(dir.path(), id)) {
+        match LidarPose::spawn(config(dir.path(), id), FcEkfPose::new()) {
             Err(LidarPoseError::NoLidar(got)) => assert_eq!(got, id),
             other => panic!("{id}: {:?}", other.err()),
         }
@@ -178,9 +146,10 @@ async fn spawn_rejects_unknown_or_non_lidar_sensors() {
 }
 
 /// A stand-in `kiss_icp_live`: answers each scan with `T_w_l` = 0.1 m per
-/// scan along LiDAR x and fixed eigenvalues, then exits after five scans.
+/// scan along LiDAR x and fixed eigenvalues in the scan's world, then exits
+/// after five scans.
 #[cfg(unix)]
-pub(super) const FAKE_MAIN: &str = r#"
+pub(crate) const FAKE_MAIN: &str = r#"
 import json, socket, struct, sys
 a = sys.argv[1:]
 sock_path, cfg = a[a.index("--socket") + 1], a[a.index("--config") + 1]
@@ -199,11 +168,11 @@ k = 0
 while True:
     (ln,) = struct.unpack("<I", exact(4))
     body = exact(ln)
-    t, n = struct.unpack_from("<QI", body)
-    offs = struct.unpack_from("<%dI" % n, body, 12 + 12 * n)
+    t, n, world = struct.unpack_from("<QII", body)
+    offs = struct.unpack_from("<%dI" % n, body, 16 + 12 * n)
     k += 1
     T = [1, 0, 0, 0.1 * k, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
-    w.write((json.dumps({"t_ns": t + max(offs), "T_w_l": T, "eig": [1.0, 2.0, 4.0], "n": n}) + "\n").encode())
+    w.write((json.dumps({"t_ns": t + max(offs), "T_w_l": T, "eig": [1.0, 2.0, 4.0], "n": n, "inliers": 1.0, "world": world}) + "\n").encode())
     w.flush()
     if k == 5:
         sys.exit(3)
@@ -225,7 +194,7 @@ async fn supervises_and_restarts_a_fake_child() {
     std::fs::create_dir_all(&pkg).unwrap();
     std::fs::write(pkg.join("__init__.py"), "").unwrap();
     std::fs::write(pkg.join("__main__.py"), FAKE_MAIN).unwrap();
-    let pose = LidarPose::spawn(config(dir.path(), "mid360")).unwrap();
+    let pose = LidarPose::spawn(config(dir.path(), "mid360"), FcEkfPose::new()).unwrap();
     assert!(dir.path().join("work").join(CONFIG_FILE).is_file());
     assert_eq!(pose.health(), VioHealth::Lost);
 
@@ -245,9 +214,12 @@ async fn supervises_and_restarts_a_fake_child() {
             sensor_id: "other".into(),
             ..scan(t, 4)
         });
-        t += 100_000_000;
+        t += 10_000_000;
         tokio::time::sleep(Duration::from_millis(30)).await;
-        if let Some(est) = pose.latest() {
+        // Every pose since the last look, however late that is.
+        let mut poses = Vec::new();
+        pose.drain_new(&mut poses);
+        for est in poses {
             match est.health {
                 VioHealth::Degraded => saw_degraded = true,
                 VioHealth::Good => {
@@ -257,7 +229,7 @@ async fn supervises_and_restarts_a_fake_child() {
                     let k = (est.t[1] / 0.1).round();
                     assert!(k >= 4.0, "{est:?}");
                     assert!(est.t[0].abs() < 1e-9 && est.t[2].abs() < 1e-9, "{est:?}");
-                    assert_eq!(est.t_ns % 100_000_000, 3_000);
+                    assert_eq!(est.t_ns % 10_000_000, 3_000);
                     assert_eq!(pose.quality().degeneracy_ratio, Some(0.25));
                 }
                 VioHealth::Lost => {}

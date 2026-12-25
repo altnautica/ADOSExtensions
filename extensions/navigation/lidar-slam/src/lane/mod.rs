@@ -104,7 +104,7 @@ pub(crate) struct Lane {
     fc_nav: Arc<fc_imu::FeedState>,
     /// Why the FC IMU feed last left the planar pose degraded.
     imu_feed_degraded: Option<ImuFeedReason>,
-    /// The planar matcher's in-flight map restarts the map has re-anchored.
+    /// The pose provider's map restarts the map has re-anchored.
     nav_map_restarts: u32,
     nav_feed: NavFeedStats,
     /// Scans seen, numbering `scan_raw`.
@@ -243,6 +243,10 @@ impl Lane {
         let Some(pose) = self.pose.clone() else {
             return;
         };
+        // Poses of a restarted map wait until the next drain has seated it.
+        if pose.quality().map_restarts > self.nav_map_restarts {
+            return;
+        }
         loop {
             let now = timebase::stamp_on(&self.clock).unwrap_or(0);
             let newest = pose.latest().map(|e| e.t_ns);
@@ -262,10 +266,12 @@ impl Lane {
             self.out.scan_polar(polar).await;
         }
         // The whole cloud, before any flattening, with the sensor pose the
-        // live map placed it at; the hand-off never waits.
+        // live map placed it at and the body's motion from there; the
+        // hand-off never waits.
         if let (Some(v), Some(polar)) = (&self.voxfeed, &polar) {
             let blocked = self.blocked_azimuth_deg(&scan.sensor_id);
-            v.lidar(scan, polar, mount, blocked, self.lidar_planar);
+            let motion = self.motion_through(&scan);
+            v.lidar(scan, polar, motion, mount, blocked, self.lidar_planar);
         }
     }
 
@@ -295,9 +301,11 @@ impl Lane {
     /// publish when its interval is due.
     pub(crate) fn drain_poses(&mut self) -> Option<PoseDescriptor> {
         let pose = self.pose.clone()?;
+        // The count before the poses it belongs to: read after them, a map
+        // restarted in between would be seated on the last pose of the old one.
+        let q = pose.quality();
         let mut out = Vec::new();
         pose.drain_new(&mut out);
-        let q = pose.quality();
         let now_ns = timebase::stamp_on(&self.clock).unwrap_or(0);
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -472,6 +480,9 @@ pub async fn run_lane(mut deps: LaneDeps, cancel: Shutdown) {
 
 mod fc_feed;
 pub mod lockstep;
+#[cfg(all(test, unix))]
+mod restart_tests;
+mod scan_motion;
 #[cfg(test)]
 mod tests;
 

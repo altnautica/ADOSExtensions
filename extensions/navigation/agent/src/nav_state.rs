@@ -7,7 +7,7 @@
 //! {"mode": "external_nav", "active_set": 1, "extnav_health": "good",
 //!  "odom_rate_hz": 30.0, "last_reset_counter": 0, "obstacle_rate_hz": 10.0,
 //!  "min_obstacle_m": 3.2, "gps_fix": 0, "source_hold": null,
-//!  "health_reason": null, "pose_sigma_m": 0.4}
+//!  "health_reason": null, "pose_sigma_m": 0.4, "gnss_position": false}
 //! ```
 //!
 //! Fields a mode does not produce are `null`. `source_hold` names why the
@@ -22,7 +22,9 @@
 //! corridor its along-track sigma), `null` when the publisher gives none
 //! or the pose is lost: a lost pose is not flown on, and its sigma (the
 //! accelerometer's drift since a stall, tens to hundreds of metres) is not
-//! for a surface to show.
+//! for a surface to show. `gnss_position` says whether the active source set
+//! takes its horizontal position from GNSS (external navigation only): the
+//! LiDAR and VIO map is fitted onto the EKF's position only while it does.
 
 use rmpv::Value;
 
@@ -45,6 +47,7 @@ pub struct NavState {
     pub health_reason: Option<&'static str>,
     /// The fresh pose's horizontal one-sigma uncertainty, metres.
     pub pose_sigma_m: Option<f32>,
+    pub gnss_position: Option<bool>,
 }
 
 impl NavState {
@@ -80,6 +83,10 @@ impl NavState {
                 f(self
                     .pose_sigma_m
                     .filter(|_| self.extnav_health != Some(ExtnavHealth::Lost))),
+            ),
+            (
+                Value::from("gnss_position"),
+                self.gnss_position.map_or(Value::Nil, Value::from),
             ),
         ])
     }
@@ -184,6 +191,7 @@ mod tests {
             source_hold: Some("no_origin"),
             health_reason: Some("ekf_flow_disagree"),
             pose_sigma_m: Some(2.5),
+            gnss_position: Some(false),
         };
         let v = s.to_value();
         assert_eq!(field(&v, "mode").as_str(), Some("external_nav"));
@@ -200,7 +208,8 @@ mod tests {
         );
         assert_eq!(field(&v, "pose_sigma_m").as_f64(), Some(2.5));
         let Value::Map(e) = &v else { unreachable!() };
-        assert_eq!(e.len(), 11);
+        assert_eq!(field(&v, "gnss_position").as_bool(), Some(false));
+        assert_eq!(e.len(), 12);
         // A lost pose's sigma is not published.
         let lost = NavState {
             extnav_health: Some(ExtnavHealth::Lost),
@@ -224,6 +233,7 @@ mod tests {
         assert!(field(&v, "min_obstacle_m").is_nil());
         assert!(field(&v, "health_reason").is_nil());
         assert!(field(&v, "pose_sigma_m").is_nil());
+        assert!(field(&v, "gnss_position").is_nil());
     }
 
     #[test]

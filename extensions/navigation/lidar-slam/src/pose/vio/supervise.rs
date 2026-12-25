@@ -7,6 +7,12 @@
 //! When the child exits the track is reset and marked lost, and the next run
 //! starts after a backoff that doubles from [`MIN_BACKOFF`] to [`MAX_BACKOFF`]
 //! and returns to the minimum after a run of at least [`HEALTHY_RUN`].
+//!
+//! Every run is a new world frame, so each run after the first carries its
+//! number in [`PoseQuality::map_restarts`] and stays lost until it has given
+//! [`SEAT_STATES`] tracking states: the map is seated from the flight
+//! controller on them (`NavMap::restart_in_flight`) before any pose of the new
+//! frame is used.
 
 use std::path::PathBuf;
 use std::process::ExitStatus;
@@ -34,6 +40,8 @@ use ados_mapping_pose::{diagonal_cov, se3, PoseEstimate, PoseQuality, PoseTrack}
 pub const MIN_BACKOFF: Duration = Duration::from_secs(1);
 pub const MAX_BACKOFF: Duration = Duration::from_secs(30);
 pub const HEALTHY_RUN: Duration = Duration::from_secs(60);
+/// Tracking states of a restarted run that are still reported `Lost`.
+pub const SEAT_STATES: u32 = 3;
 
 /// How long the stdout reader may keep draining after the child exits.
 #[cfg(unix)]
@@ -85,39 +93,67 @@ fn health_of(status: ChildStatus) -> VioHealth {
     }
 }
 
-/// Apply one stdout line to the track; returns the health after it.
-pub fn apply_line(
-    track: &PoseTrack,
-    t_imu_body: &[f64; 16],
-    health: VioHealth,
-    line: &str,
-) -> VioHealth {
+/// The health of one run of the child.
+#[derive(Debug)]
+pub struct RunHealth {
+    /// What the child last reported.
+    reported: VioHealth,
+    /// Tracking states still to come before the run is anything but lost.
+    unseated: u32,
+}
+
+impl RunHealth {
+    /// A run that `restarts` runs came before.
+    pub fn new(restarts: u32) -> Self {
+        Self {
+            reported: VioHealth::Lost,
+            unseated: if restarts > 0 { SEAT_STATES } else { 0 },
+        }
+    }
+
+    pub fn now(&self) -> VioHealth {
+        if self.unseated > 0 {
+            VioHealth::Lost
+        } else {
+            self.reported
+        }
+    }
+
+    /// One state was handed on.
+    fn count_state(&mut self) {
+        if self.reported == VioHealth::Good {
+            self.unseated = self.unseated.saturating_sub(1);
+        }
+    }
+}
+
+/// Apply one stdout line to the track and the run's health.
+pub fn apply_line(track: &PoseTrack, t_imu_body: &[f64; 16], health: &mut RunHealth, line: &str) {
     match parse_line(line) {
         Some(ChildLine::Status(s)) => {
-            let h = health_of(s);
-            track.set_health(h);
-            h
+            health.reported = health_of(s);
+            track.set_health(health.now());
         }
         Some(ChildLine::State(st)) => {
-            track.push(to_estimate(&st, t_imu_body, health));
+            track.push(to_estimate(&st, t_imu_body, health.now()));
+            health.count_state();
             if st.features.is_some() {
                 track.set_quality(PoseQuality {
                     tracked_features: st.features,
                     ..track.quality()
                 });
             }
-            health
         }
-        None => {
-            tracing::debug!(line, "basalt-ados: unparsed stdout line");
-            health
-        }
+        None => tracing::debug!(line, "basalt-ados: unparsed stdout line"),
     }
 }
 
-fn mark_down(track: &PoseTrack) {
+fn mark_down(track: &PoseTrack, restarts: u32) {
     track.reset();
-    track.set_quality(PoseQuality::default());
+    track.set_quality(PoseQuality {
+        map_restarts: restarts,
+        ..PoseQuality::default()
+    });
     track.set_health(VioHealth::Lost);
 }
 
@@ -135,14 +171,18 @@ pub async fn supervise(
     counters: Arc<VioCounters>,
 ) {
     let mut backoff = MIN_BACKOFF;
+    let mut restarts = 0u32;
     loop {
-        mark_down(&track);
+        mark_down(&track, restarts);
         let started = Instant::now();
-        match run_once(&spec, &mut imu_rx, &mut frame_rx, &track).await {
+        match run_once(&spec, &mut imu_rx, &mut frame_rx, &track, restarts).await {
             Ok(status) => tracing::warn!(%status, "basalt-ados exited"),
             Err(e) => tracing::warn!(error = %e, "basalt-ados failed"),
         }
-        mark_down(&track);
+        // The new count goes out with the next run, after the backoff: a pose
+        // of this run still being drained is not taken for the new frame's.
+        mark_down(&track, restarts);
+        restarts = restarts.saturating_add(1);
         counters.restarts.fetch_add(1, Ordering::Relaxed);
         if started.elapsed() >= HEALTHY_RUN {
             backoff = MIN_BACKOFF;
@@ -162,11 +202,16 @@ pub async fn supervise(
 }
 
 #[cfg(unix)]
-async fn read_stdout(out: impl AsyncRead + Unpin, track: Arc<PoseTrack>, t_imu_body: [f64; 16]) {
+async fn read_stdout(
+    out: impl AsyncRead + Unpin,
+    track: Arc<PoseTrack>,
+    t_imu_body: [f64; 16],
+    restarts: u32,
+) {
     let mut lines = BufReader::new(out).lines();
-    let mut health = VioHealth::Lost;
+    let mut health = RunHealth::new(restarts);
     while let Ok(Some(line)) = lines.next_line().await {
-        health = apply_line(&track, &t_imu_body, health, &line);
+        apply_line(&track, &t_imu_body, &mut health, &line);
     }
 }
 
@@ -193,6 +238,7 @@ async fn run_once(
     imu_rx: &mut mpsc::Receiver<Vec<u8>>,
     frame_rx: &mut mpsc::Receiver<Vec<u8>>,
     track: &Arc<PoseTrack>,
+    restarts: u32,
 ) -> std::io::Result<ExitStatus> {
     let _ = std::fs::remove_file(&spec.socket);
     let listener = UnixListener::bind(&spec.socket)?;
@@ -207,7 +253,12 @@ async fn run_once(
         .spawn()?;
     let stdout = child.stdout.take().expect("stdout is piped");
     let stderr = child.stderr.take().expect("stderr is piped");
-    let mut out_task = tokio::spawn(read_stdout(stdout, track.clone(), spec.t_imu_body));
+    let mut out_task = tokio::spawn(read_stdout(
+        stdout,
+        track.clone(),
+        spec.t_imu_body,
+        restarts,
+    ));
     let err_task = tokio::spawn(log_stderr(stderr));
     discard(imu_rx);
     discard(frame_rx);
@@ -249,6 +300,7 @@ async fn run_once(
     _imu_rx: &mut mpsc::Receiver<Vec<u8>>,
     _frame_rx: &mut mpsc::Receiver<Vec<u8>>,
     _track: &Arc<PoseTrack>,
+    _restarts: u32,
 ) -> std::io::Result<ExitStatus> {
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,

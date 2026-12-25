@@ -3,6 +3,20 @@
 All notable changes to the Navigation extension (Vision Navigation before
 1.0.0).
 
+## [Unreleased]
+
+### Fixed
+
+- A LiDAR or stereo odometry process that restarts in flight no longer feeds the flight controller a turned position. Each restart begins a new world at the way the drone then faces; its poses are now lost until the map has been placed in that world from the flight controller's turn and position over the outage.
+- A 3D LiDAR odometry that starts or restarts while the drone is pitched or rolled gives a level map: its world is levelled with the flight controller's attitude.
+- Turning Navigation off, or changing one of its settings, in flight no longer cuts the position the flight controller is flying on. The drone is first switched to its fallback source, and the change applies once the flight controller confirms it. When there is no fallback to fly on, or no confirmation, or optical flow is in use, the change waits for the disarm and the Diagnostics card says why. The LiDAR service's own settings always wait for the disarm.
+- A gap of more than half a second in the LiDAR scans starts the odometry over instead of matching across it, and the drone keeps its place on the map.
+- The 3D LiDAR odometry reports its pose lost after a gap, when few points match its map, or when its turn disagrees with the flight controller's; before, it kept reporting a good one.
+- The map is fitted onto GNSS only while the fix is accurate to 5 m or better and the flight controller is flying on it.
+- A pose the flight controller's optical flow proved wrong is trusted again only once the pose itself has moved as the flow does for three seconds. Before, the fallback source agreeing with the flow was enough, and the flight controller was put back on the bad pose.
+- Obstacles in the 3D map no longer smear while the drone turns or moves: each hundredth of a second of a scan is placed where the sensor was then.
+- A pose that stops coming reads lost in `plugin.navigation.state`, not absent.
+
 ## [1.1.0] - 2026-12-23
 
 ### Changed

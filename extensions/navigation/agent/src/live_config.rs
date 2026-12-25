@@ -8,13 +8,22 @@
 //! the store once a second. The host pushes no change notice, so on a
 //! change the watcher exits the process with status 75 and the unit's
 //! restart policy brings it back on the new config: one code path for
-//! every key, and a disengage stops emission within about a second.
+//! every key, and a disengage stops emission within about a second. While
+//! the vehicle is armed it first asks [`crate::hand_back`] to put the flight
+//! controller on its fallback source, and stays on the old config when that
+//! is refused.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use ados_sdk::context::PluginContext;
 use rmpv::Value;
+
+use crate::config::Mode;
+use crate::fc_nav::FcNavSink;
+use crate::hand_back::{Gate, RestartGate};
+use crate::mavlink_emit::monotonic_ns;
 
 /// Every per-drone key the plugin reads.
 pub const CONFIG_KEYS: &[&str] = &[
@@ -125,13 +134,54 @@ pub fn changed(started: &BTreeMap<String, Value>, now: &BTreeMap<String, Value>)
     started != now
 }
 
-/// Poll the live store every second; when the merged config differs from
-/// `started`, log and exit with [`RESTART_EXIT_CODE`]. A failed read skips
-/// that poll.
+/// What the watcher decides on, from one poll to the next.
+pub struct RestartWatch {
+    started: BTreeMap<String, Value>,
+    /// The mode the process runs.
+    mode: Mode,
+    gate: Arc<RestartGate>,
+    /// The config the gate was last asked about.
+    asked: Option<BTreeMap<String, Value>>,
+}
+
+impl RestartWatch {
+    pub fn new(started: BTreeMap<String, Value>, mode: Mode, gate: Arc<RestartGate>) -> Self {
+        Self {
+            started,
+            mode,
+            gate,
+            asked: None,
+        }
+    }
+
+    /// Whether to restart now, the store holding `now` and the vehicle
+    /// `armed`. A change made while armed is asked about once: a refusal
+    /// stands until the vehicle is disarmed or the config changes again.
+    pub fn poll(&mut self, now: BTreeMap<String, Value>, armed: bool) -> bool {
+        if !changed(&self.started, &now) {
+            if self.asked.take().is_some() {
+                self.gate.withdraw();
+            }
+            return false;
+        }
+        if !armed {
+            return true;
+        }
+        if self.asked.as_ref() != Some(&now) {
+            self.asked = Some(now);
+            self.gate.ask(self.mode);
+        }
+        self.gate.get() == Gate::Granted
+    }
+}
+
+/// Poll the live store every second and exit with [`RESTART_EXIT_CODE`] once
+/// `watch` says so. A failed read skips that poll.
 pub fn spawn_config_watch(
     ctx: &PluginContext,
     static_: BTreeMap<String, Value>,
-    started: BTreeMap<String, Value>,
+    mut watch: RestartWatch,
+    fc_nav: Arc<FcNavSink>,
 ) -> tokio::task::JoinHandle<()> {
     let ctx = ctx.clone();
     tokio::spawn(async move {
@@ -142,7 +192,8 @@ pub fn spawn_config_watch(
             let Some(live) = read_live(&ctx).await else {
                 continue;
             };
-            if changed(&started, &merge(&static_, &live)) {
+            let armed = fc_nav.snapshot(monotonic_ns()).armed;
+            if watch.poll(merge(&static_, &live), armed) {
                 eprintln!("navigation: config changed, restarting");
                 std::process::exit(RESTART_EXIT_CODE);
             }
@@ -187,6 +238,38 @@ mod tests {
         let flipped = m(&[("active", Value::from(false))]);
         assert!(!changed(&started, &same));
         assert!(changed(&started, &flipped));
+    }
+
+    /// Disengaged in flight on optical flow (no set to hand back to): the
+    /// process keeps running, and restarts once the vehicle is disarmed.
+    #[test]
+    fn a_change_refused_in_flight_applies_once_disarmed() {
+        let started = m(&[("active", Value::from(true))]);
+        let off = m(&[("active", Value::from(false))]);
+        let gate = Arc::new(RestartGate::default());
+        let mut w = RestartWatch::new(started.clone(), Mode::OpticalFlow, gate.clone());
+        assert!(!w.poll(off.clone(), true));
+        assert!(gate.refusal().is_some());
+        assert!(!w.poll(off.clone(), true));
+        assert!(w.poll(off.clone(), false));
+        // Put back meanwhile: nothing is pending any more.
+        assert!(!w.poll(started, true));
+        assert_eq!(gate.get(), Gate::Idle);
+    }
+
+    /// On external navigation the change waits for the gate.
+    #[test]
+    fn a_change_in_flight_on_external_nav_waits_for_the_hand_back() {
+        let started = m(&[("active", Value::from(true))]);
+        let off = m(&[("active", Value::from(false))]);
+        let gate = Arc::new(RestartGate::default());
+        let mut w = RestartWatch::new(started, Mode::ExternalNav, gate.clone());
+        assert!(!w.poll(off.clone(), true));
+        assert_eq!(gate.get(), Gate::Asked);
+        assert!(!w.poll(off.clone(), true), "asked once, still waiting");
+        // Handed back (here: a mode that holds nothing).
+        gate.ask(Mode::Off);
+        assert!(w.poll(off, true));
     }
 
     #[test]

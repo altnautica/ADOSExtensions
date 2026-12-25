@@ -72,7 +72,8 @@ def scan_frame(world: list, t: float, t_ns: int, n: int, rng: random.Random) -> 
         dx, dy, dz = wx - cx, wy - cy, wz - SENSOR_Z_M
         xyz.extend((c * dx + s * dy, -s * dx + c * dy, dz))
         offs.append(int(dt * 1e9))
-    body = struct.pack("<QI", t_ns, n) + xyz.tobytes() + offs.tobytes()
+    world_frame = 0
+    body = struct.pack("<QII", t_ns, n, world_frame) + xyz.tobytes() + offs.tobytes()
     return struct.pack("<I", len(body)) + body
 
 

@@ -17,7 +17,8 @@
 /// `RAW_IMU` (27): ArduPilot fills it with the calibrated IMU, milli-g and
 /// milli-rad/s, body FRD.
 pub const MSG_RAW_IMU: u32 = 27;
-/// `GPS_RAW_INT` (24): the receiver's fix, read for its `fix_type`.
+/// `GPS_RAW_INT` (24): the receiver's fix, read for its `fix_type` and
+/// `h_acc`.
 pub const MSG_GPS_RAW_INT: u32 = 24;
 /// `ATTITUDE` (30): body FRD → local NED as roll, pitch and yaw, radians.
 pub const MSG_ATTITUDE: u32 = 30;
@@ -102,13 +103,38 @@ pub struct DistanceSensor {
     /// `MAV_SENSOR_ORIENTATION`; 25 (`PITCH_270`) faces down.
     pub orientation: u8,
 }
+
+/// `GPS_RAW_INT`: the receiver's fix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GpsFix {
+    /// `GPS_FIX_TYPE`: 3 is a 3D fix.
+    pub fix_type: u8,
+    /// The horizontal accuracy, mm; `None` when the receiver gives none (0,
+    /// a MAVLink 1 frame, or an older autopilot).
+    pub h_acc_mm: Option<u32>,
+}
+
+/// `GPS_FIX_TYPE_3D_FIX`.
+const FIX_3D: u8 = 3;
+/// A fix reporting a horizontal accuracy worse than this, mm, is not one to
+/// navigate on: a jammed or spoofed receiver often keeps its 3D fix while its
+/// accuracy collapses. The navigation extension's source-set switch applies
+/// the same limit.
+pub const GPS_MAX_H_ACC_MM: u32 = 5_000;
+
+impl GpsFix {
+    /// A 3D fix whose accuracy, when known, is within [`GPS_MAX_H_ACC_MM`].
+    pub fn usable(self) -> bool {
+        self.fix_type >= FIX_3D && self.h_acc_mm.is_none_or(|a| a <= GPS_MAX_H_ACC_MM)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum FcMessage {
     Attitude(AttitudeQuaternion),
     Position(LocalPositionNed),
     Origin(GpsGlobalOrigin),
-    /// `GPS_RAW_INT.fix_type` (`GPS_FIX_TYPE`: 3 is a 3D fix).
-    GpsFix(u8),
+    Gps(GpsFix),
     Imu(RawImu),
     Flow(OpticalFlow),
     Range(DistanceSensor),
@@ -236,8 +262,14 @@ pub fn decode(frame: &[u8]) -> Option<FcMessage> {
             })
         }
         MSG_GPS_RAW_INT => {
-            let b: [u8; 30] = padded(payload);
-            FcMessage::GpsFix(b[28])
+            // `h_acc` is an extension field at 34; MAVLink 2 trims trailing
+            // zeros, so a short payload reads as 0, unknown.
+            let b: [u8; 38] = padded(payload);
+            let h_acc = u32_at(&b, 34);
+            FcMessage::Gps(GpsFix {
+                fix_type: b[28],
+                h_acc_mm: (h_acc != 0).then_some(h_acc),
+            })
         }
         MSG_RAW_IMU => {
             let b: [u8; 26] = padded(payload);
@@ -404,14 +436,22 @@ mod tests {
     }
 
     #[test]
-    fn gps_raw_int_gives_its_fix_type() {
+    fn gps_raw_int_gives_its_fix_type_and_accuracy() {
+        let fix = |fix_type, h_acc_mm| GpsFix { fix_type, h_acc_mm };
         let mut p = vec![0u8; 30];
         p[8..12].copy_from_slice(&129_716_000i32.to_le_bytes());
         p[28] = 3;
         p[29] = 14;
         assert_eq!(
             decode(&frame_v2(MSG_GPS_RAW_INT, &p)),
-            Some(FcMessage::GpsFix(3))
+            Some(FcMessage::Gps(fix(3, None)))
+        );
+        let mut ext = p.clone();
+        ext.resize(38, 0);
+        ext[34..38].copy_from_slice(&8_000u32.to_le_bytes());
+        assert_eq!(
+            decode(&frame_v2(MSG_GPS_RAW_INT, &ext)),
+            Some(FcMessage::Gps(fix(3, Some(8_000))))
         );
         // No fix: MAVLink 2 trims every zero byte from the satellite count on.
         p[28] = 0;
@@ -421,8 +461,12 @@ mod tests {
         }
         assert_eq!(
             decode(&frame_v2(MSG_GPS_RAW_INT, &p)),
-            Some(FcMessage::GpsFix(0))
+            Some(FcMessage::Gps(fix(0, None)))
         );
+        assert!(fix(3, None).usable());
+        assert!(fix(6, Some(GPS_MAX_H_ACC_MM)).usable());
+        assert!(!fix(3, Some(GPS_MAX_H_ACC_MM + 1)).usable());
+        assert!(!fix(2, Some(100)).usable());
     }
 
     /// A `RAW_IMU` frame, milli-g and milli-rad/s.

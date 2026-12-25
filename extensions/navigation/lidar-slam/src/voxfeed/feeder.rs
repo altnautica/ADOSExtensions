@@ -10,6 +10,7 @@ use ados_protocol::voxmap::VoxmapWriter;
 use ados_voxmap::{ConfigError, Pose, VoxMap, VoxMapConfig, VoxTier};
 
 use super::convert::{blocked, body_from_sensor, flu_to_frd};
+use super::motion::{sensor_track, BodyMotion, SLICE_NS};
 
 /// A 3D LiDAR cloud is thinned to about this many returns per insertion:
 /// the map's frame budget is measured at 20 000 returns of a 10 Hz scan.
@@ -27,11 +28,13 @@ pub const TIER_WINDOW_NS: u64 = 1_000_000_000;
 /// One input of the map.
 pub enum Input {
     /// A posed LiDAR scan. `sensor` is the sensor's pose in the map frame
-    /// (north, east, down) with its forward-right-down axes; `scan` holds the
-    /// sensor's own forward-left-up points.
+    /// (north, east, down) with its forward-right-down axes when the scan
+    /// began, `motion` the body's through it; `scan` holds the sensor's own
+    /// forward-left-up points.
     Lidar {
         scan: LidarScan,
         sensor: Pose,
+        motion: BodyMotion,
         /// The sensor's mount on the body, forward-right-down axes.
         mount: Pose,
         /// The rig's blocked sectors, sensor azimuth degrees.
@@ -62,8 +65,8 @@ pub struct Feeder {
     body: Option<Pose>,
     seen: Seen,
     cloud: Vec<[f32; 3]>,
-    ranges: Vec<f32>,
-    angles: Vec<f32>,
+    /// The sensor's pose in each slice of the scan being inserted.
+    track: Vec<Pose>,
 }
 
 impl Feeder {
@@ -74,8 +77,7 @@ impl Feeder {
             body: None,
             seen: Seen::default(),
             cloud: Vec::with_capacity(CLOUD_POINTS_PER_SCAN),
-            ranges: Vec::new(),
-            angles: Vec::new(),
+            track: Vec::new(),
         })
     }
 
@@ -90,16 +92,19 @@ impl Feeder {
             Input::Lidar {
                 scan,
                 sensor,
+                motion,
                 mount,
                 blocked,
                 planar,
             } => {
                 let body = body_from_sensor(&sensor, &mount);
                 self.map.recentre(body.t);
+                let span = u64::from(scan.t_offset_ns.iter().copied().max().unwrap_or(0));
+                self.track = sensor_track(&sensor, &mount, scan.t_ns, span, &motion);
                 let ok = if planar {
-                    self.insert_planar(now_ns, &scan, &sensor, &blocked)
+                    self.insert_planar(now_ns, &scan, &blocked)
                 } else {
-                    self.insert_3d(now_ns, &scan, &sensor, &blocked)
+                    self.insert_3d(now_ns, &scan, &blocked)
                 };
                 if ok {
                     self.body = Some(body);
@@ -136,26 +141,34 @@ impl Feeder {
         }
     }
 
-    fn insert_3d(
-        &mut self,
-        now_ns: u64,
-        scan: &LidarScan,
-        sensor: &Pose,
-        sectors: &[[f64; 2]],
-    ) -> bool {
+    /// Return `i` of `scan`, at `p` in the sensor's forward-left-up frame, in
+    /// the map: placed with the pose of the slice it was captured in.
+    fn place(&self, scan: &LidarScan, i: usize, p: [f32; 3]) -> [f32; 3] {
+        let at = scan.t_offset_ns.get(i).copied().unwrap_or(0);
+        let slice = (u64::from(at) / SLICE_NS) as usize;
+        let sensor = &self.track[slice.min(self.track.len() - 1)];
+        let v = sensor.rotate(flu_to_frd(p));
+        [v[0] + sensor.t[0], v[1] + sensor.t[1], v[2] + sensor.t[2]]
+    }
+
+    /// Where the sensor was half way through the scan: the rays are cast from
+    /// there.
+    fn origin(&self) -> [f32; 3] {
+        self.track[self.track.len() / 2].t
+    }
+
+    fn insert_3d(&mut self, now_ns: u64, scan: &LidarScan, sectors: &[[f64; 2]]) -> bool {
         let stride = scan.points.len().div_ceil(CLOUD_POINTS_PER_SCAN).max(1);
         self.cloud.clear();
-        for p in scan.points.iter().step_by(stride) {
+        for (i, p) in scan.points.iter().enumerate().step_by(stride) {
             let r2 = p[0] * p[0] + p[1] * p[1] + p[2] * p[2];
             if !r2.is_finite() || r2 < SELF_RANGE_M * SELF_RANGE_M || blocked(p, sectors) {
                 continue;
             }
-            let v = sensor.rotate(flu_to_frd(*p));
-            self.cloud
-                .push([v[0] + sensor.t[0], v[1] + sensor.t[1], v[2] + sensor.t[2]]);
+            self.cloud.push(self.place(scan, i, *p));
         }
         self.map
-            .insert_cloud(now_ns, sensor.t, &self.cloud, LIDAR3D_MAX_RANGE_M)
+            .insert_cloud(now_ns, self.origin(), &self.cloud, LIDAR3D_MAX_RANGE_M)
     }
 
     /// The planar scan placed at its true 3D position from the sensor's
@@ -163,33 +176,21 @@ impl Feeder {
     /// than [`BAND_TOP_M`] over the sensor met something over the drone (a
     /// crown's underside a leaning scan reached), which a single slice
     /// cannot place, so it neither marks its voxel nor clears its beam.
-    fn insert_planar(
-        &mut self,
-        now_ns: u64,
-        scan: &LidarScan,
-        sensor: &Pose,
-        sectors: &[[f64; 2]],
-    ) -> bool {
-        self.ranges.clear();
-        self.angles.clear();
-        for p in &scan.points {
+    fn insert_planar(&mut self, now_ns: u64, scan: &LidarScan, sectors: &[[f64; 2]]) -> bool {
+        let origin = self.origin();
+        self.cloud.clear();
+        for (i, p) in scan.points.iter().enumerate() {
             let range = p[0].hypot(p[1]);
-            if !range.is_finite() || range < SELF_RANGE_M || blocked(p, sectors) {
+            if !(SELF_RANGE_M..=PLANAR_MAX_RANGE_M).contains(&range) || blocked(p, sectors) {
                 continue;
             }
-            self.ranges.push(range);
-            // Sensor forward-right: clockwise from forward.
-            self.angles.push((-p[1]).atan2(p[0]));
+            let at = self.place(scan, i, [p[0], p[1], 0.0]);
+            if origin[2] - at[2] <= BAND_TOP_M {
+                self.cloud.push(at);
+            }
         }
-        let up = sensor.t[2];
-        self.map.insert_planar_scan(
-            now_ns,
-            sensor,
-            &self.ranges,
-            &self.angles,
-            PLANAR_MAX_RANGE_M,
-            |r| up - r.point[2] <= BAND_TOP_M,
-        )
+        self.map
+            .insert_cloud(now_ns, origin, &self.cloud, PLANAR_MAX_RANGE_M)
     }
 
     /// The sensing tier behind the map at `now_ns`: the best one that fed it
