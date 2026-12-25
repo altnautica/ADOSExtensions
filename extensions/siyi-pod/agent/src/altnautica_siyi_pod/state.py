@@ -34,8 +34,9 @@ class PodState:
     palette: int | None = None
     recording: bool = False
     laser_range_m: float | None = None
-    # When the range above was measured (epoch milliseconds), so the GCS can
-    # show its age and stop presenting an old range as current.
+    # When the laser last fired (epoch milliseconds), so the GCS can show the
+    # age of the range above and stop presenting an old one as current. With no
+    # range beside it, that shot had no return.
     laser_range_at: int | None = None
     # Whether the operator has armed the rangefinder (the laser_enabled
     # parameter); the laser does not fire while this is false.

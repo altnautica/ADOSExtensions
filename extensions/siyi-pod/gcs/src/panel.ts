@@ -13,7 +13,7 @@ import type { PluginContext } from "@altnautica/plugin-sdk";
 
 import * as cmd from "./commands";
 import { maxZoom, showControl } from "./capability";
-import { dataAgeS, isLive, rangeReading, type PodStateStore } from "./pod-state";
+import { dataAgeS, isLive, rangeReading, rangeText, type PodStateStore } from "./pod-state";
 import { GIMBAL_MODES, PALETTE_CODES, type PodState } from "./types";
 
 export interface PanelHandle {
@@ -244,9 +244,7 @@ export function mountPanel(
       c.rangeBtn.disabled = !armed || !answering;
       if (c.rangeBtn.disabled) resetRange();
       const range = live ? rangeReading(state, now) : null;
-      c.rangeReadout.textContent = range
-        ? t("panel.rangeReading", { m: range.range_m.toFixed(0), s: range.age_s })
-        : "—";
+      c.rangeReadout.textContent = range ? rangeText(range, t, "panel") : "—";
     }
   };
 

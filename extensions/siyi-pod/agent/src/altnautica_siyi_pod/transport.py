@@ -8,9 +8,9 @@ owns exactly one transport and does all framing, so the backends stay dumb byte
 pipes.
 
 :class:`MockTransport` is a deterministic in-memory pod used by every unit test
-so the whole driver runs with no hardware attached: it answers the firmware and
-hardware-id queries for a configurable model, echoes gimbal attitude, and
-synthesises a laser range and an AI-track box. The real backends
+so the whole driver runs with no hardware attached: it answers the way the SDK
+document says a pod does, for a configurable model, and synthesises a laser
+range. The real backends
 (:class:`UdpTransport`, :class:`TcpTransport`, :class:`UartTransport`) use the
 standard library, plus ``pyserial`` for the serial port.
 """
@@ -53,9 +53,10 @@ class MockTransport:
     """In-memory SIYI pod for hardware-free tests.
 
     ``model`` is a hardware-id code (see ``capability_profile``); the mock
-    answers the hardware-id query with it so capability negotiation resolves the
-    matching profile. Constructor knobs seed the synthetic telemetry the tests
-    assert against.
+    answers the hardware-id query with its string so capability negotiation
+    resolves the matching profile. Constructor knobs seed the synthetic
+    telemetry the tests assert against. ``yaw_deg`` is in the pod's own sign,
+    positive to the left.
     """
 
     def __init__(
@@ -63,17 +64,11 @@ class MockTransport:
         *,
         model: int = HW_ZT30,
         laser_range_m: float = 42.0,
-        firmware: str = "v1.2.3",
         answer_identity: bool = True,
-        track_box: tuple | None = None,
         fail_opens: int = 0,
     ) -> None:
         self.model = model
         self.laser_range_m = laser_range_m
-        self.firmware = firmware
-        # The AI-track box the mock reports (track_id, x, y, w, h, locked), or
-        # None for no active track; tests mutate it to drive the republish path.
-        self.track_box = track_box
         # When False the mock stays silent on the firmware / hardware-id queries,
         # simulating a pod that is not yet reachable (drives the retry path).
         self.answer_identity = answer_identity
@@ -95,10 +90,8 @@ class MockTransport:
         self.palette = 0
         self.high_gain = True
         self.photos_taken = 0
-        # Image-source assignment the mock records (stream_id -> source_id) plus
-        # the on-pod split/PiP toggle, so tests assert the source routing.
-        self.image_sources: dict[int, int] = {}
-        self.split_mode = False
+        # Without a memory card the pod takes no photo and starts no recording.
+        self.has_card = True
 
     def set_on_bytes(self, callback: OnBytes) -> None:
         self._on_bytes = callback
@@ -135,13 +128,16 @@ class MockTransport:
         if cmd == C.CMD_HARDWARE_ID:
             if not self.answer_identity:
                 return None
-            return build_frame(C.CMD_HARDWARE_ID, bytes([self.model, 0x00]), seq=seq)
+            text = f"{self.model:02X}02202229".encode("ascii")
+            return build_frame(C.CMD_HARDWARE_ID, text.ljust(12, b"\0"), seq=seq)
         if cmd == C.CMD_FIRMWARE_VERSION:
             if not self.answer_identity:
                 return None
-            # Synthetic firmware triple (camera / gimbal / zoom board).
+            # Camera v3.2.3, then the gimbal and zoom boards.
             return build_frame(
-                C.CMD_FIRMWARE_VERSION, b"\x01\x02\x03\x00\x00\x00", seq=seq
+                C.CMD_FIRMWARE_VERSION,
+                bytes.fromhex("0302036e 0a010073 00000000"),
+                seq=seq,
             )
         if cmd == C.CMD_GIMBAL_ATTITUDE:
             return build_frame(
@@ -170,34 +166,15 @@ class MockTransport:
             return build_frame(
                 C.CMD_LASER_RANGE, struct.pack("<H", decimetres & 0xFFFF), seq=seq
             )
-        if cmd == C.CMD_FUNCTION_FEEDBACK and f.data:
-            func = f.data[0]
-            if func == C.FUNC_TAKE_PHOTO:
-                self.photos_taken += 1
-            elif func == C.FUNC_RECORD_TOGGLE:
-                self.recording = not self.recording
-            elif func == C.FUNC_MOTION_LOCK:
-                self.gimbal_mode = "lock"
-            elif func == C.FUNC_MOTION_FOLLOW:
-                self.gimbal_mode = "follow"
-            elif func == C.FUNC_MOTION_FPV:
-                self.gimbal_mode = "fpv"
-            return self._ack(cmd, seq)
+        if cmd == C.CMD_CAMERA_INFO:
+            return build_frame(C.CMD_CAMERA_INFO, self._camera_info_payload(), seq=seq)
+        if cmd == C.CMD_FUNCTION and f.data:
+            return self._run_function(f.data[0], seq)
         if cmd == C.CMD_THERMAL_PALETTE and f.data:
             self.palette = f.data[0]
             return self._ack(cmd, seq)
         if cmd == C.CMD_THERMAL_GAIN and f.data:
             self.high_gain = f.data[0] == 1
-            return self._ack(cmd, seq)
-        if cmd == C.CMD_SET_IMAGE_SOURCE and len(f.data) >= 2:
-            self.image_sources[f.data[0]] = f.data[1]
-            return self._ack(cmd, seq)
-        if cmd == C.CMD_SET_SPLIT_MODE and f.data:
-            self.split_mode = bool(f.data[0])
-            return self._ack(cmd, seq)
-        if cmd == C.CMD_AI_TRACK:
-            if f.data and f.data[0] == C.AI_TRACK_QUERY_FLAG:
-                return build_frame(C.CMD_AI_TRACK, self._track_payload(), seq=seq)
             return self._ack(cmd, seq)
         # Every other need-ack command gets a generic ack so the session's
         # request future resolves.
@@ -216,12 +193,28 @@ class MockTransport:
             0,
         )
 
-    def _track_payload(self) -> bytes:
-        if self.track_box is None:
-            return bytes([0x00])  # status 0 = no active track
-        tid, x, y, w, h, locked = self.track_box
-        status = 0x01 if locked else 0x02  # non-zero = tracking; bit 0 = locked
-        return struct.pack("<BBHHHH", status, tid, x, y, w, h)
+    def _camera_info_payload(self) -> bytes:
+        record = 1 if self.recording else (0 if self.has_card else 2)
+        mode = ("lock", "follow", "fpv").index(self.gimbal_mode)
+        return bytes([0, 0, 0, record, mode, 1, 0, 0])
+
+    def _run_function(self, func: int, seq: int) -> bytes | None:
+        """Run a 0x0C function. The pod does not ack one; a photo or recording
+        reports how it went with a 0x0B frame of its own."""
+        if func == C.FUNC_TAKE_PHOTO:
+            self.photos_taken += self.has_card
+            result = 0 if self.has_card else 1
+        elif func == C.FUNC_RECORD_TOGGLE:
+            self.recording = self.has_card and not self.recording
+            result = (5 if self.recording else 6) if self.has_card else 4
+        else:
+            self.gimbal_mode = {
+                C.FUNC_MOTION_LOCK: "lock",
+                C.FUNC_MOTION_FOLLOW: "follow",
+                C.FUNC_MOTION_FPV: "fpv",
+            }[func]
+            return None
+        return build_frame(0x0B, bytes([result]), seq=seq)
 
     def push_attitude(self) -> None:
         """Deliver an unsolicited attitude frame (simulates a data stream)."""

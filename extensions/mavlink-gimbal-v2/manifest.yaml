@@ -1,26 +1,27 @@
 schema_version: 3
 id: com.altnautica.mavlink-gimbal-v2
 name: "ADOS MAVLink Gimbal v2 Controller"
-version: "1.6.0"
+version: "1.7.0"
 description: "MAVLink Gimbal v2 control: manual sliders, ROI lock-on-target, and an 'Aim at this target' action that keeps the gimbal on a vision-locked detection."
 description_long: |
-  Drives a MAVLink gimbal-manager (component 154). Beyond manual pitch/yaw
-  control it runs an on-companion visual servo: click a detected subject in
-  the cockpit and the gimbal keeps it centred. A lock-state safety gate stops
-  commanding the instant the vision engine reports the subject uncertain or
-  lost, and it never silently re-locks onto a different subject. Cockpit
-  Skills arm the aim behaviour, recenter the gimbal, point it straight down,
-  and switch between angle and rate control; the same actions are available
-  as tools for an assistant.
+  Drives the vehicle's MAVLink gimbal manager: the flight controller's own, or
+  the one a gimbal announces. Beyond manual pitch/yaw control it runs an
+  on-companion visual servo: click a detected subject in the cockpit and the
+  gimbal keeps it centred. A lock-state safety gate stops the gimbal the
+  instant the vision engine reports the subject uncertain or lost, and it
+  never silently re-locks onto a different subject. Cockpit Skills arm the aim
+  behaviour, recenter the gimbal, point it straight down, and switch between
+  angle and rate control; the same actions are available as tools for an
+  assistant.
 features:
-  - "MAVLink gimbal-manager control (component 154)"
+  - "MAVLink gimbal-manager control on ArduPilot and PX4"
   - "Aim-at-target visual servo with a lock-state safety gate"
   - "Angle and rate control modes"
   - "Recenter and nadir one-touch pointing"
 hardware_requirements:
   fc_firmware: "ArduPilot or PX4 forwarding the gimbal-manager messages"
   optional:
-    - "A MAVLink gimbal-manager gimbal (component 154)"
+    - "A MAVLink gimbal (component 154), or a gimbal the flight controller drives"
 resource_impact:
   cpu_percent_peak: 8
   ram_mb: 48
@@ -36,8 +37,9 @@ license: "GPL-3.0-or-later"
 risk: medium
 
 compatibility:
-  # The live config as ctx.config from 0.124.34.
-  ados_version: ">=0.124.34"
+  # The live config as ctx.config from 0.124.34; the camera's pose, with its
+  # field of view after zoom, on each detection batch from 0.129.0.
+  ados_version: ">=0.129.0"
   gcs_version: ">=0.56.0"
   supported_boards: ["*"]
 
@@ -77,7 +79,7 @@ agent:
     tools:
       - name: status
         title: "Gimbal status"
-        description: "Report the transport, connection, rate-mode flag, and the current aim state."
+        description: "Report the transport, connection, the component that manages the gimbal, the rate-mode flag, and the current aim state."
         safety_class: read
         inputSchema:
           type: object

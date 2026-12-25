@@ -13,7 +13,7 @@ import type {
   VideoOverlayRenderedRect,
 } from "@altnautica/plugin-sdk";
 
-import { isLive, rangeReading, type PodStateStore } from "./pod-state";
+import { isLive, rangeReading, rangeText, type PodStateStore } from "./pod-state";
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
@@ -28,9 +28,7 @@ export function hudLines(store: PodStateStore, now: number, t: Translate): strin
   if (!isLive(store, now)) return [t("panel.noData")];
   const lines: string[] = [];
   const range = rangeReading(state, now);
-  if (range) {
-    lines.push(t("hud.rangeReading", { m: range.range_m.toFixed(0), s: range.age_s }));
-  }
+  if (range) lines.push(rangeText(range, t, "hud"));
   if (state.zoom != null && state.zoom > 1) {
     lines.push(`${state.zoom.toFixed(1)}x`);
   }

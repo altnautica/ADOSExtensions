@@ -29,11 +29,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from typing import Any
 
 from pymavlink.dialects.v20 import common as mavlink2
 
-from altnautica_gimbal_v2.mavlink_messages import CommandInt, CommandLong
+from altnautica_gimbal_v2.mavlink_messages import AttitudeRate, CommandInt, CommandLong
 
 log = logging.getLogger(__name__)
 
@@ -74,7 +75,7 @@ class _CtxRouter:
         # discards each task when it finishes.
         self._pending: set[asyncio.Task[Any]] = set()
 
-    def send_command(self, cmd: CommandLong | CommandInt) -> bool:
+    def send_command(self, cmd: CommandLong | CommandInt | AttitudeRate) -> bool:
         """Pack ``cmd`` to a wire frame and fire it onto ``ctx.mavlink.send``.
 
         Synchronous and non-raising: any failure to pack or schedule the
@@ -113,6 +114,17 @@ class _CtxRouter:
                     cmd.y,
                     cmd.z,
                 )
+            elif isinstance(cmd, AttitudeRate):
+                msg = self._mav.gimbal_manager_set_attitude_encode(
+                    cmd.target_system,
+                    cmd.target_component,
+                    cmd.flags,
+                    0,  # every gimbal of the manager
+                    [math.nan] * 4,
+                    math.nan,  # roll rate
+                    math.radians(cmd.pitch_rate_dps),
+                    math.radians(cmd.yaw_rate_dps),
+                )
             else:
                 log.warning(
                     "gimbal ctx-router received an unsupported command type: %s",
@@ -139,6 +151,11 @@ class _CtxRouter:
             log.warning("gimbal ctx-router failed to schedule send", exc_info=True)
             return False
         return True
+
+    async def flush(self, timeout_s: float) -> None:
+        """Wait for the frames already handed over to leave the plugin."""
+        if self._pending:
+            await asyncio.wait(set(self._pending), timeout=timeout_s)
 
     def _on_send_done(self, task: asyncio.Task[Any]) -> None:
         """Drop the completed task's strong reference and surface (not

@@ -18,7 +18,7 @@ if not hasattr(os, "openpty"):
     pytest.skip("os.openpty is unavailable on this platform", allow_module_level=True)
 
 from altnautica_siyi_pod import commands as C  # noqa: E402
-from altnautica_siyi_pod.capability_profile import HW_ZT30  # noqa: E402
+from altnautica_siyi_pod.capability_profile import HW_ZT30, resolve_hardware_code  # noqa: E402
 from altnautica_siyi_pod.framing import build_frame, iter_frames  # noqa: E402
 from altnautica_siyi_pod.session import SiyiSession  # noqa: E402
 from altnautica_siyi_pod.transport import UartTransport  # noqa: E402
@@ -53,14 +53,13 @@ async def test_request_and_framed_ack_round_trip_over_a_pty():
         request = await _read_frame(master)
         assert request.cmd_id == C.CMD_HARDWARE_ID
 
-        # The pod answers with the same sequence number.
         os.write(
             master,
-            build_frame(C.CMD_HARDWARE_ID, bytes([HW_ZT30, 0x00]), seq=request.seq),
+            build_frame(C.CMD_HARDWARE_ID, b"7A02202229\0\0", seq=request.seq),
         )
         reply = await asyncio.wait_for(pending, timeout=2.0)
         assert reply.cmd_id == C.CMD_HARDWARE_ID
-        assert reply.data[0] == HW_ZT30
+        assert resolve_hardware_code(reply.data) == HW_ZT30
         assert session.frames_received == 1
     finally:
         await session.stop()

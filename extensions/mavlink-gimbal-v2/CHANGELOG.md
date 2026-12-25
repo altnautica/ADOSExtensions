@@ -2,6 +2,32 @@
 
 All notable changes to the MAVLink Gimbal v2 Controller extension.
 
+## 1.7.0
+
+- Aim tilts toward the target. A target below the middle of the picture used
+  to tilt the gimbal up, away from it. If you had turned on Invert pitch to
+  correct that, it is turned off once; turn it on again only for a camera
+  mounted upside down.
+- Rate mode moves the gimbal. The command carried the current angle with the
+  rate, so ArduPilot held the angle and never read the rate. PX4 gets its
+  rates in the form it reads.
+- A turning gimbal is always stopped: when the target is lost, uncertain or
+  centred, when aim or rate mode is turned off, when detections or the
+  gimbal's reports stop, and when the extension stops. It also stops at the
+  travel limits.
+- Commands go to the gimbal manager the vehicle announces, which is the flight
+  controller on ArduPilot and PX4. PX4 used to ignore every command. Control is
+  taken back when something else took it, and a refused command no longer
+  reads as commanding.
+- Aim uses the picture size and field of view that come with each detection.
+  The settings are used only when a detection has none. Needs agent 0.129.0 or
+  later.
+- Aim starts from the angle the gimbal reports, so arming it after the gimbal
+  was moved no longer makes it jump. It waits while the gimbal reports nothing.
+- The yaw shown is relative to the vehicle's nose also for a gimbal that
+  reports it relative to north.
+- Turning Aim off shows it as off.
+
 ## 1.6.0
 
 - Every setting has a control. The travel limits are three dials with stops

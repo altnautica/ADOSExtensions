@@ -91,18 +91,30 @@ export function dataAgeS(store: PodStateStore, now: number = Date.now()): number
 }
 
 /**
- * The laser range with its age in whole seconds, or null when there is none,
- * its measurement time is unknown, or it is older than {@link RANGE_SHOW_MS}.
- * The age compares the agent's measurement time with this clock.
+ * The last laser shot with its age in whole seconds, or null when there is
+ * none, its time is unknown, or it is older than {@link RANGE_SHOW_MS}. A null
+ * `range_m` is a shot with no return. The age compares the agent's measurement
+ * time with this clock.
  */
 export function rangeReading(
   state: PodState | null,
   now: number = Date.now(),
-): { range_m: number; age_s: number } | null {
-  if (!state || state.laser_range_m === null || state.laser_range_at === null) return null;
+): { range_m: number | null; age_s: number } | null {
+  if (!state || state.laser_range_at === null) return null;
   const ageMs = Math.max(0, now - state.laser_range_at);
   if (ageMs >= RANGE_SHOW_MS) return null;
   return { range_m: state.laser_range_m, age_s: Math.floor(ageMs / 1000) };
+}
+
+/** A {@link rangeReading} as the parameters of its reading / no-return string. */
+export function rangeText(
+  reading: { range_m: number | null; age_s: number },
+  t: (key: string, params: Record<string, string | number>) => string,
+  scope: "panel" | "hud",
+): string {
+  return reading.range_m === null
+    ? t(`${scope}.rangeNoReturn`, { s: reading.age_s })
+    : t(`${scope}.rangeReading`, { m: reading.range_m.toFixed(0), s: reading.age_s });
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {

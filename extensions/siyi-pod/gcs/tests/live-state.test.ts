@@ -138,6 +138,14 @@ describe("laser range age", () => {
     expect(rangeReading(store.get(), T0)).toEqual({ range_m: 50, age_s: 4 });
   });
 
+  it("says a shot with no return had none, on the panel and the HUD", async () => {
+    const shot = { ...ZT30, zoom: 1, laser_range_m: null, laser_range_at: T0 - 2_000 };
+    const h = await setup(shot);
+    expect(q(h.root, "siyi-range").textContent).toBe("No return · 2 s ago");
+    expect(hudLines(h.store, T0, t)).toEqual(["Range: no return · 2 s ago"]);
+    await done(h);
+  });
+
   it("paints the HUD range with its age and only while fresh and live", () => {
     const store = new PodStateStore();
     store.ingest({ ...ZT30, zoom: 1, laser_range_m: 182, laser_range_at: T0 - 12_000 });

@@ -29,6 +29,10 @@ class PodUnsupported(RuntimeError):
     """A control was called that the negotiated model does not support."""
 
 
+class NoMemoryCard(RuntimeError):
+    """Recording was asked of a pod without a memory card."""
+
+
 class SiyiPod:
     """Typed, capability-gated control surface over a :class:`SiyiSession`."""
 
@@ -51,7 +55,7 @@ class SiyiPod:
         """
         try:
             fw = await self._session.request(C.request_firmware())
-            self.firmware = "".join(f"{b}" for b in fw.data[:3]) or None
+            self.firmware = C.decode_firmware(fw.data)
         except Exception:  # noqa: BLE001
             # Firmware is informational; a pod that answers the hardware-id but
             # not the firmware query still negotiates.
@@ -65,10 +69,14 @@ class SiyiPod:
             log.info("siyi hardware-id query failed; will retry", exc_info=True)
             return self.profile
         code = resolve_hardware_code(hw.data)
+        if code is None:
+            log.warning("siyi hardware id %r names no model; will retry", hw.data)
+            return self.profile
         self.profile = profile_for(code)
         self.negotiated = True
         log.info(
-            "siyi pod negotiated: model=%s known=%s",
+            "siyi pod negotiated: hardware code=%#04x model=%s known=%s",
+            code,
             self.profile.model,
             self.profile.known,
         )
@@ -129,7 +137,7 @@ class SiyiPod:
 
     async def set_mode(self, mode: str) -> None:
         self._require("gimbal")
-        await self._session.request(C.set_gimbal_mode(mode))
+        await self._session.command(C.set_gimbal_mode(mode))
 
     async def read_attitude(self) -> C.GimbalAttitude:
         self._require_negotiated("gimbal attitude")
@@ -157,11 +165,30 @@ class SiyiPod:
 
     async def take_photo(self) -> None:
         self._require_negotiated("photo")
-        await self._session.request(C.take_photo())
+        await self._session.command(C.take_photo())
+
+    async def read_camera_info(self) -> C.CameraInfo:
+        """What the pod is doing: whether it records, and its gimbal mode."""
+        self._require_negotiated("camera information")
+        reply = await self._session.request(C.request_camera_info())
+        return C.decode_camera_info(reply.data)
 
     async def toggle_record(self) -> None:
+        """Start or stop recording, whichever the pod is not doing. Sent once:
+        a second one would undo the first."""
         self._require_negotiated("recording")
-        await self._session.request(C.record_toggle())
+        await self._session.command(C.record_toggle())
+
+    async def set_recording(self, on: bool) -> bool:
+        """Bring recording to ``on``, toggling only when the pod reports the
+        other. Returns whether a toggle was sent."""
+        info = await self.read_camera_info()
+        if info.recording == on:
+            return False
+        if on and info.record_status == C.RECORD_NO_CARD:
+            raise NoMemoryCard("the pod has no memory card to record to")
+        await self.toggle_record()
+        return True
 
     # -- thermal ----------------------------------------------------------
     async def set_palette(self, palette_code: int) -> None:
@@ -184,8 +211,9 @@ class SiyiPod:
         await self._session.request(C.set_thermal_gain(high))
 
     # -- laser rangefinder ------------------------------------------------
-    async def read_laser_range(self) -> float:
-        """Return the pod's slant range to the pointed subject, in metres."""
+    async def read_laser_range(self) -> float | None:
+        """The pod's slant range to the pointed subject, in metres, or ``None``
+        when the laser had no return."""
         self._require("laser")
         reply = await self._session.request(C.request_laser_range())
         return C.decode_laser_range(reply.data)

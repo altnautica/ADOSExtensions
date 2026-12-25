@@ -6,7 +6,7 @@
     "zoom": {
       "type": "number",
       "minimum": 1,
-      "maximum": 180,
+      "maximum": 30,
       "default": 1,
       "title": "Zoom",
       "description": "Optical zoom factor. The pod stops at what its camera can do."

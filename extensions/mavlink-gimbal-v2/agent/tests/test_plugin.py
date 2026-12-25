@@ -45,6 +45,11 @@ class FakeMavlink:
     async def subscribe(self, msg_name: str, callback) -> None:
         self.subscriptions[msg_name] = callback
 
+    async def deliver(self, delivery: dict) -> None:
+        result = self.subscriptions[delivery["msg_name"]](delivery)
+        if asyncio.iscoroutine(result):
+            await result
+
 
 class FakeTelemetry:
     def __init__(self) -> None:
@@ -154,6 +159,7 @@ async def test_locked_target_produces_a_gimbal_command() -> None:
     plugin = GimbalV2Plugin()
     await plugin.on_start(ctx)
     try:
+        await ctx.mavlink.deliver(_attitude_delivery(0.0, 0.0))
         await _settle()  # drain the open-time configure send
         ctx.mavlink.sent.clear()
 
@@ -285,36 +291,12 @@ async def test_nadir_action_points_straight_down() -> None:
 
 
 @pytest.mark.asyncio
-async def test_rate_mode_sends_a_rate_command() -> None:
-    # aim on + rate_mode on: a locked off-centre target drives a RATE command
-    # (non-zero pitch/yaw rate slots), not an absolute-angle command.
-    ctx = FakeCtx(live={"aim": True, "rate_mode": True})
-    plugin = GimbalV2Plugin()
-    await plugin.on_start(ctx)
-    try:
-        await _settle()
-        # Pick up rate_mode from config (also set at start here).
-        await plugin.poll_control_once()
-        ctx.mavlink.sent.clear()
-
-        await ctx.vision.callback(_locked_batch("locked", track_id=7))
-        await _settle()
-
-        assert len(ctx.mavlink.sent) == 1
-        msg = _decode(ctx.mavlink.sent[0][0])
-        assert msg.command == MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW
-        # The target is right of centre, so the yaw rate slot (param4) is set.
-        assert msg.param4 != 0.0
-    finally:
-        await plugin.on_stop(ctx)
-
-
-@pytest.mark.asyncio
 async def test_only_the_pinned_camera_drives_the_aim() -> None:
     ctx = FakeCtx(live={"aim": True, "designate_camera": "uvc-1"})
     plugin = GimbalV2Plugin()
     await plugin.on_start(ctx)
     try:
+        await ctx.mavlink.deliver(_attitude_delivery(0.0, 0.0))
         await _settle()
         ctx.mavlink.sent.clear()
         # The batch comes from uvc-0.
@@ -375,6 +357,22 @@ async def test_stored_nested_limits_are_carried_to_their_own_keys_once() -> None
 
 
 @pytest.mark.asyncio
+async def test_a_stored_pitch_invert_is_turned_off_once() -> None:
+    ctx = FakeCtx(live={"aim_invert_pitch": True})
+    plugin = GimbalV2Plugin()
+    await plugin.on_start(ctx)
+    await plugin.on_stop(ctx)
+    assert await ctx.config.get("aim_invert_pitch") is False
+
+    # An invert turned on later is the operator's and stays.
+    await ctx.config.set("aim_invert_pitch", True)
+    plugin = GimbalV2Plugin()
+    await plugin.on_start(ctx)
+    await plugin.on_stop(ctx)
+    assert await ctx.config.get("aim_invert_pitch") is True
+
+
+@pytest.mark.asyncio
 async def test_mcp_tools_registered_and_callable() -> None:
     ctx = FakeCtx(live={"aim": False}, with_tools=True)
     plugin = GimbalV2Plugin()
@@ -413,9 +411,16 @@ async def test_tools_absent_when_ctx_has_no_tools() -> None:
         await plugin.on_stop(ctx)
 
 
-def _attitude_delivery(pitch_deg: float, yaw_deg: float) -> dict:
-    """A GIMBAL_DEVICE_ATTITUDE_STATUS exactly as the host delivers it: the raw
-    wire frame, from the gimbal component."""
+def _delivery(msg, component: int) -> dict:
+    """``msg`` exactly as the host delivers it: the raw wire frame."""
+    frame = msg.pack(mavlink2.MAVLink(None, srcSystem=1, srcComponent=component))
+    return {"msg_name": msg.get_type(), "frame": bytes(frame), "timestamp_ms": 0}
+
+
+def _attitude_delivery(
+    pitch_deg: float, yaw_deg: float, flags: int = 0, delta_yaw: float = 0.0
+) -> dict:
+    """A GIMBAL_DEVICE_ATTITUDE_STATUS from the gimbal component."""
     half_p, half_y = math.radians(pitch_deg) / 2, math.radians(yaw_deg) / 2
     q = [
         math.cos(half_p) * math.cos(half_y),
@@ -424,10 +429,9 @@ def _attitude_delivery(pitch_deg: float, yaw_deg: float) -> dict:
         math.cos(half_p) * math.sin(half_y),
     ]
     msg = mavlink2.MAVLink_gimbal_device_attitude_status_message(
-        1, 1, 0, 0, q, 0.0, 0.0, 0.0, 0, 0.0, 0.0, 0
+        1, 1, 0, flags, q, 0.0, 0.0, 0.0, 0, delta_yaw, 0.0, 0
     )
-    frame = msg.pack(mavlink2.MAVLink(None, srcSystem=1, srcComponent=154))
-    return {"msg_name": msg.get_type(), "frame": bytes(frame), "timestamp_ms": 0}
+    return _delivery(msg, 154)
 
 
 @pytest.mark.asyncio

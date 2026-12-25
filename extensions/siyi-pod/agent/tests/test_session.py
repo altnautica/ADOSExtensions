@@ -1,4 +1,4 @@
-"""Session arbitration tests: seq correlation, concurrency, push, timeout."""
+"""Session arbitration tests: reply matching, concurrency, push, timeout."""
 
 from __future__ import annotations
 
@@ -13,11 +13,11 @@ from altnautica_siyi_pod.session import SiyiSession, SiyiTimeout
 from helpers import make_session
 
 
-async def test_request_correlates_reply():
+async def test_request_gets_the_pods_reply():
     session, _t = await make_session(model=HW_ZT30)
     reply = await session.request(C.request_hardware_id())
     assert reply.cmd_id == C.CMD_HARDWARE_ID
-    assert reply.data[0] == HW_ZT30
+    assert reply.data == b"7A02202229\0\0"
     await session.stop()
 
 

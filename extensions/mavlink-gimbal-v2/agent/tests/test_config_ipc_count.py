@@ -9,7 +9,7 @@ import pytest
 from altnautica_gimbal_v2.plugin import GimbalV2Plugin
 from altnautica_gimbal_v2.settings import SETTING_KEYS
 
-from .test_plugin import FakeConfigKv, FakeCtx, _locked_batch, _settle
+from .test_plugin import FakeConfigKv, FakeCtx, _attitude_delivery, _locked_batch, _settle
 
 ONE_SHOT = ["recenter", "nadir", "point", "roi", "roi_clear"]
 
@@ -63,6 +63,7 @@ async def test_detection_batch_reads_no_config_and_aim_follows_refresh() -> None
         # The operator arms aim; the next state refresh picks it up.
         await ctx.config.set("aim", True)
         await plugin.poll_control_once(now=5000.0)
+        await ctx.mavlink.deliver(_attitude_delivery(0.0, 0.0))
         ctx.mavlink.sent.clear()
         await ctx.vision.callback(_locked_batch("locked", track_id=7))
         await _settle()

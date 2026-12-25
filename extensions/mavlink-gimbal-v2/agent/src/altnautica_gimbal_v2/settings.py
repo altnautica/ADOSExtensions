@@ -11,7 +11,7 @@ import logging
 import math
 from typing import Any
 
-from altnautica_gimbal_v2.aim import AimConfig
+from altnautica_gimbal_v2.aim import AimConfig, FrameOptics
 
 log = logging.getLogger("altnautica_gimbal_v2.plugin")
 
@@ -43,6 +43,10 @@ SETTING_KEYS = (*_NUMBERS, *_SWITCHES, CAMERA_KEY)
 
 # Up to 1.5 the travel limits were stored as one map under this key.
 _NESTED_LIMITS = "limits"
+
+# Set once the stored pitch invert means "against the MAVLink sign". Up to 1.6
+# the aim loop tilted away from the target unless the invert was on.
+_PITCH_SIGN_CARRIED = "aim_pitch_sign_carried"
 
 
 class SettingsReader:
@@ -81,6 +85,15 @@ class SettingsReader:
                 log.warning("gimbal %s=%r could not be carried over: %s", key, nested[key], exc)
         await self._config.set(_NESTED_LIMITS, None)
 
+    async def carry_pitch_invert(self) -> None:
+        """Turn off, once, a pitch invert that was on to make the aim loop tilt
+        the right way. The loop now does that by itself."""
+        if await self._config.get(_PITCH_SIGN_CARRIED, None):
+            return
+        if await self._config.get("aim_invert_pitch", None):
+            await self._config.set("aim_invert_pitch", False)
+        await self._config.set(_PITCH_SIGN_CARRIED, True)
+
     async def _get(self, key: str, default: Any) -> Any:
         value = await self._config.get(key, self._config.static(key, default))
         return default if value is None else value
@@ -113,10 +126,12 @@ class SettingsReader:
 def aim_config(settings: dict[str, Any]) -> AimConfig:
     """The aim model the settings make."""
     return AimConfig(
-        frame_width=settings["camera_frame_width"],
-        frame_height=settings["camera_frame_height"],
-        hfov_deg=settings["camera_hfov_deg"],
-        vfov_deg=settings["camera_vfov_deg"],
+        optics=FrameOptics(
+            width=settings["camera_frame_width"],
+            height=settings["camera_frame_height"],
+            hfov_deg=settings["camera_hfov_deg"],
+            vfov_deg=settings["camera_vfov_deg"],
+        ),
         gain=settings["aim_gain"],
         deadband_frac=settings["aim_deadband_frac"],
         invert_pitch=settings["aim_invert_pitch"],

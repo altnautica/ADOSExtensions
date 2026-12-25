@@ -54,16 +54,19 @@ def test_a_palette_code_the_pod_does_not_have_is_refused(code):
         C.set_thermal_palette(code)
 
 
-def test_set_gimbal_attitude_payload():
-    cmd = C.set_gimbal_attitude(12.5, -7.0)
-    yaw, pitch = struct.unpack("<hh", cmd.data)
-    assert yaw == 125
-    assert pitch == -70
+def test_yaw_is_right_positive_here_and_left_positive_on_the_pod():
+    yaw, pitch = struct.unpack("<hh", C.set_gimbal_attitude(12.5, -7.0).data)
+    assert (yaw, pitch) == (-125, -70)
+    att = C.decode_gimbal_attitude(struct.pack("<hhhhhh", -125, -70, 3, 40, 50, 60))
+    assert (att.yaw_deg, att.pitch_deg, att.roll_deg) == (12.5, -7.0, 0.3)
+    assert (att.yaw_rate, att.pitch_rate, att.roll_rate) == (-4.0, 5.0, 6.0)
 
 
 def test_absolute_zoom_payload():
     assert C.absolute_zoom(4.5).data == bytes([4, 5])
     assert C.absolute_zoom(1.0).data == bytes([1, 0])
+    # Tenths carry into the whole number.
+    assert C.absolute_zoom(4.96).data == bytes([5, 0])
     # Below 1.0 is clamped up to 1.0.
     assert C.absolute_zoom(0.2).data == bytes([1, 0])
 
@@ -75,19 +78,6 @@ def test_gimbal_speed_clamps():
 def test_gimbal_mode_rejects_unknown():
     with pytest.raises(ValueError):
         C.set_gimbal_mode("orbit")
-
-
-def test_decode_gimbal_attitude_round_trip():
-    payload = struct.pack("<hhhhhh", 125, -70, 3, 0, 0, 0)
-    att = C.decode_gimbal_attitude(payload)
-    assert att.yaw_deg == 12.5
-    assert att.pitch_deg == -7.0
-    assert att.roll_deg == 0.3
-
-
-def test_decode_laser_range():
-    assert C.decode_laser_range(struct.pack("<H", 155)) == 15.5
-    assert C.decode_laser_range(struct.pack("<H", 12000)) == 1200.0
 
 
 def test_decode_current_zoom():

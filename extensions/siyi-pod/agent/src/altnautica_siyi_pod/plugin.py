@@ -9,11 +9,12 @@ and runs two loops:
 * a control loop (``control.py``) that reads the per-drone config keys the GCS
   half writes and applies them to the pod, every call gated first on the pod
   having identified itself and then on the negotiated capability profile;
-* a telemetry loop that reads attitude / zoom / range from the pod and publishes
-  the ``siyi.pod.state`` read-back the GCS renders, mirroring gimbal attitude and
-  any laser range up to the flight controller.
+* a telemetry loop that reads attitude / zoom / recording from the pod and
+  publishes the ``siyi.pod.state`` read-back the GCS renders, mirroring gimbal
+  attitude up to the flight controller.
 
-The video legs live in ``video.py`` and the MCP tools in ``tools.py``.
+The laser lives in ``laser.py``, the video legs in ``video.py`` and the MCP
+tools in ``tools.py``.
 
 Until the pod answers the hardware-id query the plugin sends it nothing at all:
 an unidentified device has no known mechanical range and no known feature set.
@@ -31,11 +32,11 @@ import math
 from typing import Any, Callable
 
 from altnautica_siyi_pod.control import (
-    LASER_DISARMED_REASON,
     LINK_DEFAULTS,
     _NONCE_KEYS,
     ControlMixin,
 )
+from altnautica_siyi_pod.laser import LASER_DISARMED_REASON, LaserMixin, VehiclePose
 from altnautica_siyi_pod.mavlink_bridge import (
     COMP_CAMERA,
     COMP_GIMBAL,
@@ -83,20 +84,7 @@ _CAP_UNAVAILABLE_REASON = {
 }
 
 
-class _Pose:
-    """Latest flight-controller pose, for laser geolocation."""
-
-    __slots__ = ("yaw_deg", "lat_deg", "lon_deg", "rel_alt_m", "ready")
-
-    def __init__(self) -> None:
-        self.yaw_deg = 0.0
-        self.lat_deg = 0.0
-        self.lon_deg = 0.0
-        self.rel_alt_m = 0.0
-        self.ready = False
-
-
-class SiyiPodPlugin(ControlMixin, VideoMixin, ToolsMixin):
+class SiyiPodPlugin(ControlMixin, LaserMixin, VideoMixin, ToolsMixin):
     """Lifecycle-hook plugin the runner instantiates with no args."""
 
     def __init__(
@@ -115,7 +103,7 @@ class SiyiPodPlugin(ControlMixin, VideoMixin, ToolsMixin):
         self._session: SiyiSession | None = None
         self._pod: SiyiPod | None = None
         self._bridge: SiyiMavlinkBridge | None = None
-        self._pose = _Pose()
+        self._pose = VehiclePose()
         self._state = PodState()
         self._applied: dict[str, Any] = {}
         self._nonces: dict[str, int] = {}
@@ -125,8 +113,13 @@ class SiyiPodPlugin(ControlMixin, VideoMixin, ToolsMixin):
         # Which sensor each physical leg (main/sub) carries, from the resolved
         # model's factory stream layout.
         self._assignment: dict[str, str] = {}
-        # The last geolocated laser target, returned by the geolocate tool.
+        # Where the last laser shot hit, or why it has no position.
         self._last_laser_target: dict[str, Any] | None = None
+        self._laser_target_refusal: str | None = None
+        # When the camera information was last asked for, and when a record
+        # toggle was last sent.
+        self._camera_info_at = 0.0
+        self._record_toggled_at = 0.0
         # The connection settings the link was opened with, and when they were
         # last read.
         self._link: dict[str, Any] = dict(LINK_DEFAULTS)
@@ -216,6 +209,7 @@ class SiyiPodPlugin(ControlMixin, VideoMixin, ToolsMixin):
                 self._nonces[key] = int(await self._cfg(key, 0) or 0)
             except (TypeError, ValueError):
                 self._nonces[key] = 0
+        await self._refresh_camera_info()
         self._refresh_state()
         await self._publish_state()
 
@@ -325,18 +319,18 @@ class SiyiPodPlugin(ControlMixin, VideoMixin, ToolsMixin):
         msg = decode_fields(delivery)
         if msg is None:
             return
-        self._pose.yaw_deg = math.degrees(float(msg["yaw"]))
+        self._pose.set_heading(math.degrees(float(msg["yaw"])))
 
     def _on_global_position(self, delivery: dict[str, Any]) -> None:
-        # lat/lon are 1e7 integer degrees; relative_alt is millimetres. The
-        # pose is ready for geolocation only once a position actually decoded.
+        # lat/lon are 1e7 integer degrees; relative_alt is millimetres.
         msg = decode_fields(delivery)
         if msg is None:
             return
-        self._pose.lat_deg = float(msg["lat"]) / 1e7
-        self._pose.lon_deg = float(msg["lon"]) / 1e7
-        self._pose.rel_alt_m = float(msg["relative_alt"]) / 1000.0
-        self._pose.ready = True
+        self._pose.set_position(
+            float(msg["lat"]) / 1e7,
+            float(msg["lon"]) / 1e7,
+            float(msg["relative_alt"]) / 1000.0,
+        )
 
     # -- telemetry loop ---------------------------------------------------
     async def _telemetry_loop(self) -> None:
@@ -368,6 +362,9 @@ class SiyiPodPlugin(ControlMixin, VideoMixin, ToolsMixin):
                 )
             if pod.profile.supports("zoom"):
                 self._state.zoom = await pod.read_zoom()
+                if self._bridge is not None:
+                    await self._bridge.send_zoom(self._state.zoom)
+            await self._poll_camera_info()
         except Exception:  # noqa: BLE001
             log.debug("siyi read-back failed", exc_info=True)
         self._state.frames_received = session.frames_received

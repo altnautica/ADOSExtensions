@@ -12,8 +12,8 @@ from altnautica_siyi_pod import capability_profile as CP
     [
         (CP.HW_A2_MINI, "A2 mini", False, False, False, False),
         (CP.HW_A8_MINI, "A8 mini", True, False, False, True),
-        (CP.HW_ZR10, "ZR10", True, False, True, True),
-        (CP.HW_ZR30, "ZR30", True, False, True, True),
+        (CP.HW_ZR10, "ZR10", True, False, False, True),
+        (CP.HW_ZR30, "ZR30", True, False, False, True),
         (CP.HW_ZT6, "ZT6", False, True, False, True),
         (CP.HW_ZT30, "ZT30", True, True, True, True),
     ],
@@ -31,22 +31,20 @@ def test_profiles(hw_id, model, zoom, thermal, laser, gimbal):
 def test_zt30_is_the_full_pod():
     p = CP.profile_for(CP.HW_ZT30)
     assert set(p.sensors) == {"eo_zoom", "eo_wide", "ir"}
-    assert p.max_zoom == 180.0
+    assert p.max_zoom == 30.0  # what the absolute-zoom command carries
     assert p.yaw_max_deg == 360.0  # limitless
 
 
-def test_resolve_leading_code():
-    assert CP.resolve_hardware_code(bytes([CP.HW_ZT30, 0x00])) == CP.HW_ZT30
+def test_a_code_outside_the_table_is_read_but_not_guessed_at():
+    assert CP.resolve_hardware_code(b"8502202229\0\0") == 0x85
+    assert CP.profile_for(0x85) is CP.FALLBACK_PROFILE
 
 
-def test_resolve_scans_for_code():
-    # A firmware that prefixes a header byte before the model code.
-    assert CP.resolve_hardware_code(bytes([0xAA, CP.HW_A8_MINI, 0x00])) == CP.HW_A8_MINI
-
-
-def test_resolve_unknown_returns_none():
-    assert CP.resolve_hardware_code(bytes([0x01, 0x02, 0x03])) is None
-    assert CP.resolve_hardware_code(b"") is None
+@pytest.mark.parametrize(
+    "reply", [b"", b"7", b"\x7a\x00", b"\x01\x02\x03", b"+7ZT30", b"\0\0\0\0", b"\xff\xff"]
+)
+def test_a_reply_that_is_no_hardware_string_names_nothing(reply: bytes):
+    assert CP.resolve_hardware_code(reply) is None
 
 
 def test_unidentified_pod_supports_nothing():

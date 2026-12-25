@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.8.0
+
+This version still has to be confirmed on a real pod before it is released.
+
+- Real pods are recognised. The pod names its model as text, and the text was
+  read as a number, so every pod came up as "Unknown SIYI pod" with its
+  controls hidden. The ZT6 has its right code (83).
+- One press of Photo takes one photo, and one press of Record toggles once.
+  The pod never confirms these commands, and each was sent three times.
+- The recording state and the gimbal mode shown are read from the pod. Record
+  is sent only when the pod is doing the other thing. When the pod has no
+  memory card or stops by itself, the setting goes back to off.
+- A pod turned to the right reads as turned to the right. The sign was
+  reversed, which also put a geolocated target on the wrong side.
+- A laser shot with no return says so. It used to read as 0 m, and the
+  geolocate tool gave the drone's own position as the target.
+- Geolocation refuses when the position, the heading or the gimbal's angle is
+  missing or older than half a second, and says which.
+- The laser range is no longer sent to the flight controller, which would take
+  it for the height above the ground wherever the camera points.
+- The rangefinder is offered on the ZT30 only, the one model that has it, and
+  the zoom goes to 30x, the most the pod's zoom command can carry.
+- The firmware version is shown the way the vendor writes it (v3.2.3).
+- The zoom factor is sent beside the attitude, so a drone that places what its
+  camera sees uses the view as zoomed. Needs agent 0.129.0 or later.
+- The attitude sent to the flight controller says that its yaw is relative to
+  the aircraft's nose.
+
 ## 0.7.0
 
 - The high and low gain setting works. It was sent as the command that asks

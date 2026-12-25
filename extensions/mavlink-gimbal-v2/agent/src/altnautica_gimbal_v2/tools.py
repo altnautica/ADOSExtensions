@@ -35,6 +35,13 @@ class GimbalToolsMixin:
         return {
             "transport": self._transport,
             "connected": self._session is not None,
+            # The component every pointing command goes to; null until a gimbal
+            # manager has announced itself.
+            "manager_component": (
+                self._session.manager.component
+                if self._session is not None and self._session.manager.discovered
+                else None
+            ),
             "rate_mode": self._rate_mode,
             "aim": {
                 "aim_active": aim[0] if aim else False,
@@ -61,4 +68,4 @@ class GimbalToolsMixin:
         return await self._point_at(angles["pitch_deg"], angles["yaw_deg"])
 
     async def _tool_recenter(self, _args: dict) -> dict:
-        return await self._point_at(0.0, 0.0, recenter_model=True)
+        return await self._point_at(0.0, 0.0)

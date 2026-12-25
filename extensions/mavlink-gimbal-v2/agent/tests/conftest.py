@@ -166,6 +166,9 @@ def _ensure_vision_stub() -> None:
         frame_id: int
         ts_ms: int
         detections: list[Detection] = field(default_factory=list)
+        frame_width: int | None = None
+        frame_height: int | None = None
+        camera_pose: object | None = None
 
     vision.BoundingBox = BoundingBox
     vision.Detection = Detection

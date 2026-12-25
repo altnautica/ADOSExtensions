@@ -50,7 +50,7 @@
   "settings.invertYaw": "Invert yaw",
   "settings.invertYawHelp": "Turn on if the gimbal turns away from the target.",
   "settings.camera.title": "Aiming camera",
-  "settings.camera.description": "The camera the target is seen in. Wrong angles make the gimbal move too far or not far enough.",
+  "settings.camera.description": "The camera the target is seen in. Its picture size and field of view are used when the detector does not report them.",
   "settings.camera": "Camera",
   "settings.hfov": "Field of view, across",
   "settings.vfov": "Field of view, up and down",

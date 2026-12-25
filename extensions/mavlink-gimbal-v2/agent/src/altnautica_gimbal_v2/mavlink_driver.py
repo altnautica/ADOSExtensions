@@ -3,7 +3,8 @@
 The first-class driver. Talks to any device that speaks the open
 Gimbal Manager Protocol v2: the ArduPilot SITL ``mount_servo`` model,
 Storm32 NT, Gremsy, and any other spec-compliant gimbal that emits
-``GIMBAL_DEVICE_ATTITUDE_STATUS`` and accepts the four manager commands.
+``GIMBAL_DEVICE_ATTITUDE_STATUS`` and accepts the manager commands. Every
+command goes to the gimbal manager the vehicle announces (``manager.py``).
 
 The driver is constructed with a router handle that exposes a
 ``send_command`` callable. The agent's MAVLink router supplies this
@@ -27,11 +28,16 @@ from ados.sdk.drivers.gimbal import (
     GimbalState,
 )
 
+from altnautica_gimbal_v2.manager import ManagerLink
 from altnautica_gimbal_v2.mavlink_messages import (
+    MSG_ID_GIMBAL_MANAGER_INFORMATION,
+    POINTING_FLAGS,
+    AttitudeRate,
     CommandInt,
     CommandLong,
     encode_gimbal_manager_configure,
     encode_gimbal_manager_pitchyaw,
+    encode_request_message,
     encode_set_roi_location,
     encode_set_roi_none,
 )
@@ -41,14 +47,13 @@ class RouterHandle(Protocol):
     """Minimal surface the driver needs from the agent's MAVLink router.
 
     The router is the agent process that owns the underlying serial or
-    UDP transport. It accepts a ``CommandLong`` or ``CommandInt`` value
-    and returns ``True`` if the command was queued. The driver does not
-    block on ACK; the gimbal manager state machine handles re-emit on
-    timeout.
+    UDP transport. It accepts a command value and returns ``True`` if the
+    command was queued. The driver does not block on ACK; the gimbal
+    manager state machine handles re-emit on timeout.
     """
 
     def send_command(
-        self, cmd: CommandLong | CommandInt
+        self, cmd: CommandLong | CommandInt | AttitudeRate
     ) -> bool:  # pragma: no cover - protocol
         ...
 
@@ -61,12 +66,14 @@ class _MavlinkSession(GimbalSession):
         candidate: GimbalCandidate,
         config: dict[str, Any],
         target_system: int,
-        target_component: int,
+        src_component: int,
     ) -> None:
         self.candidate = candidate
         self.config = config
         self.target_system = target_system
-        self.target_component = target_component
+        self.src_component = src_component
+        self.manager = ManagerLink(target_system, src_component)
+        # The angles the gimbal last reported, and what it was last told to do.
         self.state = GimbalState(
             timestamp_ns=time.time_ns(),
             pitch_deg=0.0,
@@ -77,6 +84,10 @@ class _MavlinkSession(GimbalSession):
         self.last_response_ns: int = 0
         self.queue: asyncio.Queue[GimbalState] = asyncio.Queue(maxsize=64)
         self.closed = False
+
+    @property
+    def target_component(self) -> int:
+        return self.manager.component
 
 
 class MavlinkGimbalDriver(GimbalDriver):
@@ -99,7 +110,7 @@ class MavlinkGimbalDriver(GimbalDriver):
         Discovery is logical, not physical: any MAVLink network may
         carry a gimbal device, and the router multiplexes them. We
         emit one candidate that the supervisor can open with the
-        target system and component overrides supplied via config.
+        target system supplied via config.
         """
 
         return [
@@ -108,7 +119,7 @@ class MavlinkGimbalDriver(GimbalDriver):
                 device_id="mavlink:primary",
                 label="MAVLink Gimbal v2 (primary)",
                 bus="mavlink",
-                metadata={"component_id": 154},
+                metadata={},
             )
         ]
 
@@ -116,7 +127,6 @@ class MavlinkGimbalDriver(GimbalDriver):
         self, candidate: GimbalCandidate, config: dict[str, Any]
     ) -> GimbalSession:
         target_system = int(config.get("target_system", 1))
-        target_component = int(config.get("target_component", 154))
         # The component that will actually transmit every pitch/yaw command,
         # supplied by the plugin from the router it builds. It has to be the
         # component announced as holding primary control: a spec-compliant
@@ -124,19 +134,43 @@ class MavlinkGimbalDriver(GimbalDriver):
         # ignore commands from any other sender, and would then refuse to move
         # while the plugin still reported itself as commanding.
         src_component = int(config.get("src_component", 191))
-        session = _MavlinkSession(candidate, config, target_system, target_component)
-        # Announce primary control by default. The configure call is
-        # idempotent on the gimbal side; the manager replies with
-        # GIMBAL_MANAGER_STATUS at its next 1 Hz tick.
-        configure = encode_gimbal_manager_configure(
-            primary_sysid=target_system,
-            primary_compid=src_component,
-            target_system=target_system,
-            target_component=target_component,
-        )
-        self._router.send_command(configure)
+        session = _MavlinkSession(candidate, config, target_system, src_component)
+        self._claim(session)
         self._sessions.append(session)
         return session
+
+    def request_manager(self, session: GimbalSession) -> None:
+        """Ask every component of the vehicle whether it manages a gimbal."""
+        sess = self._typed(session)
+        self._router.send_command(
+            encode_request_message(
+                MSG_ID_GIMBAL_MANAGER_INFORMATION, target_system=sess.target_system
+            )
+        )
+
+    def on_manager_message(self, session: GimbalSession, msg: Any) -> None:
+        """Take in one of the ``MANAGER_MESSAGES``, decoded."""
+        self._typed(session).manager.observe(msg)
+
+    def _claim(self, sess: _MavlinkSession) -> None:
+        """Take primary control. Idempotent on the gimbal side; the manager
+        answers with its next ``GIMBAL_MANAGER_STATUS``."""
+        self._router.send_command(
+            encode_gimbal_manager_configure(
+                primary_sysid=sess.target_system,
+                primary_compid=sess.src_component,
+                target_system=sess.target_system,
+                target_component=sess.target_component,
+            )
+        )
+        sess.manager.in_control = True
+
+    def _point(self, sess: _MavlinkSession, cmd: CommandLong | AttitudeRate) -> None:
+        """Send a pointing command, taking primary control first when the
+        manager gave it to somebody else."""
+        if not sess.manager.in_control:
+            self._claim(sess)
+        self._router.send_command(cmd)
 
     async def close(self, session: GimbalSession) -> None:
         sess = self._typed(session)
@@ -188,25 +222,16 @@ class MavlinkGimbalDriver(GimbalDriver):
         clamped_yaw = _clamp(
             _finite("yaw_deg", yaw_deg), caps.yaw_min_deg, caps.yaw_max_deg
         )
+        _finite("roll_deg", roll_deg)
         cmd = encode_gimbal_manager_pitchyaw(
             pitch_deg=clamped_pitch,
             yaw_deg=clamped_yaw,
+            flags=POINTING_FLAGS,
             target_system=sess.target_system,
             target_component=sess.target_component,
         )
-        self._router.send_command(cmd)
-        sess.state = replace(
-            sess.state,
-            timestamp_ns=self._clock(),
-            pitch_deg=clamped_pitch,
-            yaw_deg=clamped_yaw,
-            roll_deg=_clamp(
-                _finite("roll_deg", roll_deg),
-                caps.roll_min_deg,
-                caps.roll_max_deg,
-            ),
-            mode="manual",
-        )
+        self._point(sess, cmd)
+        sess.state = replace(sess.state, mode="manual")
 
     async def command_rate(
         self,
@@ -235,18 +260,46 @@ class MavlinkGimbalDriver(GimbalDriver):
         # transmitted: a caller passing a non-finite roll rate gets an error
         # rather than the silent drop.
         _finite("roll_rate_dps", roll_rate_dps)
-        # Rate commands are sent as PITCHYAW with the rate fields filled
-        # and the position fields left at the current state. The gimbal
-        # device integrates the rate against its own clock.
-        cmd = encode_gimbal_manager_pitchyaw(
-            pitch_deg=sess.state.pitch_deg,
-            yaw_deg=sess.state.yaw_deg,
-            pitch_rate_dps=pitch_rate,
-            yaw_rate_dps=yaw_rate,
-            target_system=sess.target_system,
-            target_component=sess.target_component,
-        )
-        self._router.send_command(cmd)
+        # A rate has no target angle for the gimbal to stop at, so an axis
+        # reported at its travel limit is not turned further out.
+        if sess.last_response_ns:
+            pitch_rate = _inside(
+                pitch_rate, sess.state.pitch_deg, caps.pitch_min_deg, caps.pitch_max_deg
+            )
+            yaw_rate = _inside(
+                yaw_rate, sess.state.yaw_deg, caps.yaw_min_deg, caps.yaw_max_deg
+            )
+        self._send_rate(sess, pitch_rate, yaw_rate)
+
+    def stop_rate(self, session: GimbalSession) -> None:
+        """End any angular rate: the gimbal holds where it is."""
+        self._send_rate(self._typed(session), 0.0, 0.0)
+
+    def _send_rate(
+        self, sess: _MavlinkSession, pitch_rate_dps: float, yaw_rate_dps: float
+    ) -> None:
+        # The angles are NaN, "unset": with finite angles a manager goes to
+        # them and never reads the rates.
+        cmd: CommandLong | AttitudeRate
+        if sess.manager.rate_needs_message:
+            cmd = AttitudeRate(
+                target_system=sess.target_system,
+                target_component=sess.target_component,
+                flags=POINTING_FLAGS,
+                pitch_rate_dps=pitch_rate_dps,
+                yaw_rate_dps=yaw_rate_dps,
+            )
+        else:
+            cmd = encode_gimbal_manager_pitchyaw(
+                pitch_deg=math.nan,
+                yaw_deg=math.nan,
+                pitch_rate_dps=pitch_rate_dps,
+                yaw_rate_dps=yaw_rate_dps,
+                flags=POINTING_FLAGS,
+                target_system=sess.target_system,
+                target_component=sess.target_component,
+            )
+        self._point(sess, cmd)
 
     async def set_roi_location(
         self,
@@ -271,7 +324,9 @@ class MavlinkGimbalDriver(GimbalDriver):
             target_component=sess.target_component,
         )
         self._router.send_command(cmd)
-        sess.state = replace(sess.state, mode="roi-lock", timestamp_ns=self._clock())
+        # A manager may take primary control back while it tracks a location.
+        sess.manager.in_control = False
+        sess.state = replace(sess.state, mode="roi-lock")
 
     async def clear_roi(self, session: GimbalSession) -> None:
         """Release any active ROI lock and return to manual mode."""
@@ -282,7 +337,7 @@ class MavlinkGimbalDriver(GimbalDriver):
             target_component=sess.target_component,
         )
         self._router.send_command(cmd)
-        sess.state = replace(sess.state, mode="manual", timestamp_ns=self._clock())
+        sess.state = replace(sess.state, mode="manual")
 
     def get_state(self, session: GimbalSession) -> GimbalState:
         return self._typed(session).state
@@ -347,6 +402,13 @@ class MavlinkGimbalDriver(GimbalDriver):
                 "session was not produced by MavlinkGimbalDriver.open()"
             )
         return session
+
+
+def _inside(rate_dps: float, angle_deg: float, lo: float, hi: float) -> float:
+    """``rate_dps``, or 0 when it would leave ``[lo, hi]`` at its end."""
+    if (angle_deg <= lo and rate_dps < 0.0) or (angle_deg >= hi and rate_dps > 0.0):
+        return 0.0
+    return rate_dps
 
 
 def _clamp(value: float, lo: float, hi: float) -> float:

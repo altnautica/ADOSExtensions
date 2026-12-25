@@ -49,21 +49,21 @@
     "camera_frame_width": {
       "type": "integer",
       "title": "Camera frame width (px)",
-      "description": "Pixel width the detection bounding boxes are expressed in. Used to convert a target's image position into an angular aim error. Set to the vision pipeline's capture resolution.",
+      "description": "Pixel width the detection bounding boxes are expressed in. Used when a detection does not carry its frame's size.",
       "default": 1280,
       "minimum": 1
     },
     "camera_frame_height": {
       "type": "integer",
       "title": "Camera frame height (px)",
-      "description": "Pixel height the detection bounding boxes are expressed in. Set to the vision pipeline's capture resolution.",
+      "description": "Pixel height the detection bounding boxes are expressed in. Used when a detection does not carry its frame's size.",
       "default": 720,
       "minimum": 1
     },
     "camera_hfov_deg": {
       "type": "number",
       "title": "Camera horizontal FOV (deg)",
-      "description": "Horizontal field of view of the aiming camera, in degrees. Maps a horizontal pixel offset to a yaw error for the aim loop.",
+      "description": "Horizontal field of view of the aiming camera, in degrees. Maps a horizontal pixel offset to a yaw error for the aim loop. Used when a detection does not carry its camera's field of view.",
       "default": 66,
       "minimum": 1,
       "maximum": 180
@@ -71,7 +71,7 @@
     "camera_vfov_deg": {
       "type": "number",
       "title": "Camera vertical FOV (deg)",
-      "description": "Vertical field of view of the aiming camera, in degrees. Maps a vertical pixel offset to a pitch error for the aim loop.",
+      "description": "Vertical field of view of the aiming camera, in degrees. Maps a vertical pixel offset to a pitch error for the aim loop. Used when a detection does not carry its camera's field of view.",
       "default": 41,
       "minimum": 1,
       "maximum": 180
@@ -95,13 +95,13 @@
     "aim_invert_pitch": {
       "type": "boolean",
       "title": "Invert aim pitch",
-      "description": "Flip if the gimbal slews the wrong way in pitch while aiming.",
+      "description": "For a camera mounted upside down: turn on if the gimbal tilts away from the target while aiming.",
       "default": false
     },
     "aim_invert_yaw": {
       "type": "boolean",
       "title": "Invert aim yaw",
-      "description": "Flip if the gimbal slews the wrong way in yaw while aiming.",
+      "description": "For a mirrored picture: turn on if the gimbal turns away from the target while aiming.",
       "default": false
     },
     "designate_camera": {

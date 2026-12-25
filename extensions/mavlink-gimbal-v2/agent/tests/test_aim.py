@@ -2,15 +2,20 @@
 
 No I/O, no MAVLink, no SDK: the controller takes a duck-typed bounding
 box and returns absolute gimbal setpoints. These tests pin the sign
-conventions, the dead-band hold, axis clamping, closed-loop convergence,
-and the degenerate-frame guard.
+conventions (MAVLink: pitch up and yaw right are positive), the dead-band
+hold, axis clamping, closed-loop convergence and the optics taken from a
+detection batch.
 """
 
 from __future__ import annotations
 
 from types import SimpleNamespace
 
-from altnautica_gimbal_v2.aim import AimConfig, GimbalAimController
+import pytest
+
+from altnautica_gimbal_v2.aim import AimConfig, FrameOptics, GimbalAimController
+
+OPTICS = FrameOptics(width=1280.0, height=720.0, hfov_deg=66.0, vfov_deg=41.0)
 
 
 def _bbox(cx: float, cy: float, w: float = 40.0, h: float = 40.0) -> SimpleNamespace:
@@ -18,175 +23,113 @@ def _bbox(cx: float, cy: float, w: float = 40.0, h: float = 40.0) -> SimpleNames
     return SimpleNamespace(x=cx - w / 2.0, y=cy - h / 2.0, width=w, height=h)
 
 
-def _cfg(**overrides) -> AimConfig:
-    base = dict(
-        frame_width=1280.0,
-        frame_height=720.0,
-        hfov_deg=66.0,
-        vfov_deg=41.0,
-        gain=0.3,
-        deadband_frac=0.04,
-    )
+def _ctrl(**overrides) -> GimbalAimController:
+    base = dict(optics=OPTICS, gain=0.3, deadband_frac=0.04)
     base.update(overrides)
-    return AimConfig(**base)
+    return GimbalAimController(AimConfig(**base))
+
+
+CENTRE = _bbox(640.0, 360.0)
+RIGHT = _bbox(960.0, 360.0)
+BELOW = _bbox(640.0, 540.0)
 
 
 def test_centred_target_is_held_within_deadband() -> None:
-    ctrl = GimbalAimController(_cfg())
-    # Dead-centre: cx=640, cy=360.
-    assert ctrl.update(_bbox(640.0, 360.0)) is None
+    ctrl = _ctrl()
+    assert ctrl.update(CENTRE, OPTICS) is None
     # Slightly off but inside the 0.04 dead-band on both axes.
-    assert ctrl.update(_bbox(640.0 + 0.02 * 640.0, 360.0 + 0.02 * 360.0)) is None
-    # The controller commanded nothing, so its model stays at zero.
-    assert ctrl.cmd_pitch == 0.0
-    assert ctrl.cmd_yaw == 0.0
+    near = _bbox(640.0 + 0.02 * 640.0, 360.0 + 0.02 * 360.0)
+    assert ctrl.update(near, OPTICS) is None
+    assert ctrl.rate(near, OPTICS) is None
+    # The controller commanded nothing, so its model stays where it was.
+    assert (ctrl.cmd_pitch, ctrl.cmd_yaw) == (0.0, 0.0)
 
 
-def test_target_to_the_right_yields_positive_yaw_delta() -> None:
-    ctrl = GimbalAimController(_cfg())
-    # nx = +0.5 (right of centre), ny = 0.
-    result = ctrl.update(_bbox(640.0 + 0.5 * 640.0, 360.0))
-    assert result is not None
-    pitch, yaw = result
-    assert yaw > 0.0  # right target drives yaw positive with invert_yaw=False
-    assert pitch == 0.0  # no vertical error, so pitch is untouched
+def test_a_target_to_the_right_turns_the_gimbal_right() -> None:
+    pitch, yaw = _ctrl().update(RIGHT, OPTICS)  # type: ignore[misc]
+    assert yaw > 0.0
+    assert pitch == 0.0
 
 
-def test_target_below_centre_yields_positive_pitch_delta() -> None:
-    ctrl = GimbalAimController(_cfg())
-    # ny = +0.5 (below centre), nx = 0.
-    result = ctrl.update(_bbox(640.0, 360.0 + 0.5 * 360.0))
-    assert result is not None
-    pitch, yaw = result
-    assert pitch > 0.0
+def test_a_target_below_centre_tilts_the_gimbal_down() -> None:
+    pitch, yaw = _ctrl().update(BELOW, OPTICS)  # type: ignore[misc]
+    assert pitch < 0.0
     assert yaw == 0.0
 
 
-def test_invert_yaw_flips_the_sign() -> None:
-    plain = GimbalAimController(_cfg())
-    inverted = GimbalAimController(_cfg(invert_yaw=True))
-    box = _bbox(640.0 + 0.5 * 640.0, 360.0)
-    _, yaw_plain = plain.update(box)  # type: ignore[misc]
-    _, yaw_inv = inverted.update(box)  # type: ignore[misc]
-    assert yaw_plain > 0.0
-    assert yaw_inv < 0.0
-    assert yaw_inv == -yaw_plain
+def test_a_rate_has_the_same_signs_and_leaves_the_model_alone() -> None:
+    ctrl = _ctrl()
+    pitch_rate, yaw_rate = ctrl.rate(RIGHT, OPTICS)  # type: ignore[misc]
+    assert (pitch_rate, yaw_rate > 0.0) == (0.0, True)
+    pitch_rate, yaw_rate = ctrl.rate(BELOW, OPTICS)  # type: ignore[misc]
+    assert (pitch_rate < 0.0, yaw_rate) == (True, 0.0)
+    assert (ctrl.cmd_pitch, ctrl.cmd_yaw) == (0.0, 0.0)
 
 
-def test_invert_pitch_flips_the_sign() -> None:
-    plain = GimbalAimController(_cfg())
-    inverted = GimbalAimController(_cfg(invert_pitch=True))
-    box = _bbox(640.0, 360.0 + 0.5 * 360.0)
-    pitch_plain, _ = plain.update(box)  # type: ignore[misc]
-    pitch_inv, _ = inverted.update(box)  # type: ignore[misc]
-    assert pitch_plain > 0.0
-    assert pitch_inv < 0.0
-    assert pitch_inv == -pitch_plain
+@pytest.mark.parametrize("servo", ["update", "rate"])
+def test_the_inverts_flip_their_axis_only(servo: str) -> None:
+    corner = _bbox(960.0, 540.0)
+    plain = getattr(_ctrl(), servo)(corner, OPTICS)
+    assert getattr(_ctrl(invert_pitch=True), servo)(corner, OPTICS) == (-plain[0], plain[1])
+    assert getattr(_ctrl(invert_yaw=True), servo)(corner, OPTICS) == (plain[0], -plain[1])
 
 
-def test_command_is_clamped_to_yaw_limits() -> None:
-    ctrl = GimbalAimController(
-        _cfg(gain=1.0, hfov_deg=90.0, yaw_min_deg=-5.0, yaw_max_deg=5.0)
-    )
-    # Full-right target with unit gain would command +45 deg; the clamp
-    # must cap it at the +5 deg maximum.
-    result = ctrl.update(_bbox(1280.0, 360.0))
-    assert result is not None
-    assert result[1] == 5.0
-    assert ctrl.cmd_yaw == 5.0
+def test_command_is_clamped_to_the_travel_limits() -> None:
+    ctrl = _ctrl(gain=1.0, yaw_min_deg=-5.0, yaw_max_deg=5.0, pitch_min_deg=-4.0, pitch_max_deg=6.0)
+    # The full-right, full-top corner asks for far more than the limits.
+    assert ctrl.update(_bbox(1280.0, 0.0), OPTICS) == (6.0, 5.0)
+    assert ctrl.update(_bbox(0.0, 720.0), OPTICS) == (-4.0, -5.0)
 
 
-def test_command_is_clamped_to_pitch_limits() -> None:
-    ctrl = GimbalAimController(
-        _cfg(gain=1.0, vfov_deg=90.0, pitch_min_deg=-4.0, pitch_max_deg=6.0)
-    )
-    # Target far above centre drives pitch negative; clamp at pitch_min.
-    result = ctrl.update(_bbox(640.0, 0.0))
-    assert result is not None
-    assert result[0] == -4.0
-    assert ctrl.cmd_pitch == -4.0
+def test_the_model_continues_from_the_seeded_angle() -> None:
+    ctrl = _ctrl()
+    ctrl.seed(-40.0, 70.0)
+    pitch, yaw = ctrl.update(RIGHT, OPTICS)  # type: ignore[misc]
+    assert pitch == -40.0
+    assert yaw == pytest.approx(70.0 + 0.3 * 0.5 * 33.0)
+    ctrl.seed(-120.0, 0.0)
+    assert ctrl.cmd_pitch == -90.0
 
 
-def test_degenerate_frame_returns_none() -> None:
-    assert GimbalAimController(_cfg(frame_width=0.0)).update(_bbox(10.0, 10.0)) is None
-    assert GimbalAimController(_cfg(frame_height=0.0)).update(_bbox(10.0, 10.0)) is None
-    assert (
-        GimbalAimController(_cfg(frame_width=-1280.0)).update(_bbox(10.0, 10.0))
-        is None
-    )
-
-
-def test_reset_zeroes_the_model() -> None:
-    ctrl = GimbalAimController(_cfg())
-    ctrl.update(_bbox(640.0 + 0.5 * 640.0, 360.0 + 0.5 * 360.0))
-    assert ctrl.cmd_yaw != 0.0 or ctrl.cmd_pitch != 0.0
-    ctrl.reset()
-    assert ctrl.cmd_pitch == 0.0
-    assert ctrl.cmd_yaw == 0.0
-
-
-def test_closed_loop_converges_with_shrinking_steps() -> None:
-    """A world-fixed off-centre target: as the gimbal yaw approaches it,
-    the target's pixel offset shrinks, so the commanded yaw converges and
-    the per-step delta decays. This models the physical feedback the pure
-    controller does not itself simulate."""
-    cfg = _cfg(hfov_deg=60.0, gain=0.3)
-    ctrl = GimbalAimController(cfg)
-    target_yaw = 20.0  # degrees, inside the yaw range and the half-FOV band
-    half = cfg.hfov_deg / 2.0
-
-    commanded: list[float] = []
-    held = False
+@pytest.mark.parametrize("target", [(0.0, 20.0), (-25.0, 0.0), (12.0, -15.0)])
+def test_closed_loop_converges_on_a_fixed_target(target: tuple[float, float]) -> None:
+    """A world-fixed target seen by a camera that is where the gimbal was last
+    told to be: the pixel offset shrinks on both axes until the dead-band."""
+    optics = FrameOptics(width=1280.0, height=720.0, hfov_deg=60.0, vfov_deg=60.0)
+    ctrl = _ctrl(optics=optics)
+    half = 30.0
+    errors: list[float] = []
     for _ in range(60):
-        nx = (target_yaw - ctrl.cmd_yaw) / half
-        nx = max(-1.0, min(1.0, nx))
-        cx = cfg.frame_width / 2.0 + nx * (cfg.frame_width / 2.0)
-        res = ctrl.update(_bbox(cx, cfg.frame_height / 2.0))
-        if res is None:
-            held = True
+        pitch_err, yaw_err = target[0] - ctrl.cmd_pitch, target[1] - ctrl.cmd_yaw
+        errors.append(abs(pitch_err) + abs(yaw_err))
+        # Right of the axis is a higher column, above it a lower row.
+        seen = _bbox(640.0 * (1.0 + yaw_err / half), 360.0 * (1.0 - pitch_err / half))
+        if ctrl.update(seen, optics) is None:
             break
-        commanded.append(res[1])
-
-    assert len(commanded) >= 3
-    # Monotonic approach toward the target.
-    assert all(commanded[i] < commanded[i + 1] for i in range(len(commanded) - 1))
-    assert commanded[-1] <= target_yaw  # never overshoots
-    # Each step is smaller than the previous (converging, not ramping).
-    deltas = [commanded[i + 1] - commanded[i] for i in range(len(commanded) - 1)]
-    assert all(deltas[i] > deltas[i + 1] for i in range(len(deltas) - 1))
-    assert deltas[-1] > 0.0
-    # The loop settles inside the dead-band and then holds.
-    assert held
-    assert abs(target_yaw - ctrl.cmd_yaw) <= cfg.deadband_frac * half + 1e-9
+    else:
+        pytest.fail("the loop never settled")
+    assert len(errors) >= 4
+    assert all(a > b for a, b in zip(errors, errors[1:], strict=False))
 
 
-def test_rate_holds_inside_deadband() -> None:
-    ctrl = GimbalAimController(_cfg())
-    assert ctrl.rate(_bbox(640.0, 360.0)) is None
+def test_optics_come_from_the_batch() -> None:
+    ctrl = _ctrl()
+    pose = SimpleNamespace(hfov_deg=90.0)
+    batch = SimpleNamespace(frame_width=640, frame_height=480, camera_pose=pose)
+    optics = ctrl.optics(batch)
+    assert (optics.width, optics.height, optics.hfov_deg) == (640, 480, 90.0)
+    # tan(45 deg) * 480 / 640 = 0.75, so half the vertical view is 36.87 deg.
+    assert optics.vfov_deg == pytest.approx(73.74, abs=0.01)
+    # The middle of that frame is on target.
+    assert ctrl.update(_bbox(320.0, 240.0), optics) is None
 
 
-def test_rate_right_target_yields_positive_yaw_rate() -> None:
-    ctrl = GimbalAimController(_cfg())
-    result = ctrl.rate(_bbox(640.0 + 0.5 * 640.0, 360.0))
-    assert result is not None
-    pitch_rate, yaw_rate = result
-    assert yaw_rate > 0.0  # right target slews yaw positive
-    assert pitch_rate == 0.0  # no vertical error
-
-
-def test_rate_invert_yaw_flips_the_sign() -> None:
-    box = _bbox(640.0 + 0.5 * 640.0, 360.0)
-    plain = GimbalAimController(_cfg()).rate(box)
-    inverted = GimbalAimController(_cfg(invert_yaw=True)).rate(box)
-    assert plain is not None and inverted is not None
-    assert plain[1] > 0.0
-    assert inverted[1] == -plain[1]
-
-
-def test_rate_does_not_integrate_the_model() -> None:
-    # Rate commands do not touch the controller's integrated-angle model, so a
-    # switch back to position mode resumes from the held angle.
-    ctrl = GimbalAimController(_cfg())
-    ctrl.rate(_bbox(640.0 + 0.5 * 640.0, 360.0))
-    assert ctrl.cmd_pitch == 0.0
-    assert ctrl.cmd_yaw == 0.0
+def test_settings_fill_in_what_the_batch_leaves_out() -> None:
+    ctrl = _ctrl()
+    assert ctrl.optics(SimpleNamespace()) == OPTICS
+    unknown = SimpleNamespace(
+        frame_width=0, frame_height=0, camera_pose=SimpleNamespace(hfov_deg=None)
+    )
+    assert ctrl.optics(unknown) == OPTICS
+    sized = ctrl.optics(SimpleNamespace(frame_width=640, frame_height=360, camera_pose=None))
+    assert sized == FrameOptics(640, 360, 66.0, 41.0)

@@ -1,11 +1,11 @@
 """Per-model capability negotiation for the SIYI optical-pod line.
 
-Every SIYI pod answers the same hardware-id request (command 0x02) with a code
-that identifies the model. The driver resolves that code to a
-:class:`CapabilityProfile` and then gates every control, UI surface, and MAVLink
-message on the profile, so one plugin drives an A2 mini (a fixed EO camera) and a
-ZT30 (a four-sensor pod) from the same code with no per-model branches in the
-call sites.
+Every SIYI pod answers the same hardware-id request (command 0x02) with an
+ASCII string whose first two characters are the model code in hexadecimal. The
+driver resolves that code to a :class:`CapabilityProfile` and then gates every
+control, UI surface, and MAVLink message on the profile, so one plugin drives an
+A2 mini (a fixed EO camera) and a ZT30 (a four-sensor pod) from the same code
+with no per-model branches in the call sites.
 
 A code that is not in the table, and a pod that never answers the query at all,
 both resolve to :data:`FALLBACK_PROFILE`, which supports nothing: an
@@ -15,17 +15,19 @@ guessing one drives it against limits that belong to no real model.
 
 from __future__ import annotations
 
+import string
 from dataclasses import dataclass, field
 
-# Hardware-id codes (confirmed against the SIYI SDK model table).
+# Hardware-id codes of the SIYI SDK's model table.
 HW_A2_MINI = 0x75
 HW_A8_MINI = 0x73
 HW_ZR10 = 0x6B
 HW_ZR30 = 0x78
-HW_ZT6 = 0x82
+HW_ZT6 = 0x83
 HW_ZT30 = 0x7A
 
-_KNOWN_CODES = (HW_A2_MINI, HW_A8_MINI, HW_ZR10, HW_ZR30, HW_ZT6, HW_ZT30)
+# The highest factor the absolute-zoom command carries.
+_ABSOLUTE_ZOOM_MAX = 30.0
 
 
 @dataclass(frozen=True)
@@ -62,9 +64,8 @@ class CapabilityProfile:
         }.get(feature, False)
 
 
-# The lineup. Ranges and sensor sets follow the published SIYI product
-# specifications; the ZT30 is the reference model the driver is validated against
-# on real hardware.
+# The lineup. Ranges, sensor sets and the commands each model answers follow the
+# published SIYI SDK document; only the ZT30 has a rangefinder.
 PROFILES: dict[int, CapabilityProfile] = {
     HW_A2_MINI: CapabilityProfile(
         model="A2 mini",
@@ -103,9 +104,9 @@ PROFILES: dict[int, CapabilityProfile] = {
         pitch_max_deg=25.0,
         has_gimbal_control=True,
         has_optical_zoom=True,
-        max_zoom=30.0,
+        max_zoom=_ABSOLUTE_ZOOM_MAX,
         has_thermal=False,
-        has_laser=True,
+        has_laser=False,
         sensors=("eo_zoom",),
     ),
     HW_ZR30: CapabilityProfile(
@@ -117,9 +118,9 @@ PROFILES: dict[int, CapabilityProfile] = {
         pitch_max_deg=25.0,
         has_gimbal_control=True,
         has_optical_zoom=True,
-        max_zoom=180.0,
+        max_zoom=_ABSOLUTE_ZOOM_MAX,
         has_thermal=False,
-        has_laser=True,
+        has_laser=False,
         sensors=("eo_zoom",),
     ),
     HW_ZT6: CapabilityProfile(
@@ -145,7 +146,7 @@ PROFILES: dict[int, CapabilityProfile] = {
         pitch_max_deg=25.0,
         has_gimbal_control=True,
         has_optical_zoom=True,
-        max_zoom=180.0,
+        max_zoom=_ABSOLUTE_ZOOM_MAX,
         has_thermal=True,
         has_laser=True,
         sensors=("eo_zoom", "eo_wide", "ir"),
@@ -177,21 +178,16 @@ FALLBACK_PROFILE = CapabilityProfile(
 
 
 def resolve_hardware_code(reply_data: bytes) -> int | None:
-    """Extract the model code from a hardware-id (0x02) reply payload.
+    """The model code of a hardware-id (0x02) reply.
 
-    The reply leads with the model code. If the leading byte is not a known
-    code the payload is scanned for the first known code (tolerant of a
-    firmware that prefixes a header), and ``None`` is returned when nothing
-    matches so the caller uses the fallback profile.
+    The reply is a string such as ``"8302202229"``: the bytes ``38 33`` spell
+    the code 0x83. ``None`` when it does not start with two hexadecimal
+    characters, so nothing is known about the device that sent it.
     """
-    if not reply_data:
+    code = reply_data[:2].decode("ascii", errors="replace")
+    if len(code) != 2 or any(c not in string.hexdigits for c in code):
         return None
-    if reply_data[0] in _KNOWN_CODES:
-        return reply_data[0]
-    for byte in reply_data:
-        if byte in _KNOWN_CODES:
-            return byte
-    return None
+    return int(code, 16)
 
 
 def profile_for(hw_code: int | None) -> CapabilityProfile:

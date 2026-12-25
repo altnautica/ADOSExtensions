@@ -1,14 +1,14 @@
 """MAVLink command payload encoders for the gimbal manager.
 
-Pure-Python encoders for the four commands the driver issues. The
-agent's MAVLink router handles framing, sequence numbers, signing, and
-the system + component routing fields. This module returns the raw
+Pure-Python encoders for the commands the driver issues. The agent's
+MAVLink router handles framing, sequence numbers, signing, and the
+system + component routing fields. A command encoder returns the raw
 seven-argument payload bytes a router needs to wrap in either a
 ``COMMAND_LONG`` frame or a ``COMMAND_INT`` frame.
 
 We avoid importing the full MAVLink dialect to keep the plugin import
-cost low; the four commands are simple enough that a struct.pack call
-each suffices.
+cost low; the commands are simple enough that a struct.pack call each
+suffices.
 """
 
 from __future__ import annotations
@@ -21,8 +21,17 @@ from typing import Final
 # message set. Values are stable across dialects.
 MAV_CMD_DO_SET_ROI_LOCATION: Final[int] = 195
 MAV_CMD_DO_SET_ROI_NONE: Final[int] = 197
+MAV_CMD_REQUEST_MESSAGE: Final[int] = 512
 MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW: Final[int] = 1000
 MAV_CMD_DO_GIMBAL_MANAGER_CONFIGURE: Final[int] = 1001
+
+MSG_ID_GIMBAL_MANAGER_INFORMATION: Final[int] = 280
+
+# GIMBAL_MANAGER_FLAGS for every pointing command: roll and pitch relative to
+# the horizon (ROLL_LOCK 4, PITCH_LOCK 8), yaw relative to the vehicle's nose
+# (YAW_IN_VEHICLE_FRAME 32, no YAW_LOCK). It is the frame the gimbal's attitude
+# report is read in.
+POINTING_FLAGS: Final[int] = 4 | 8 | 32
 
 # COMMAND_LONG payload: seven floats followed by command and two bytes
 # of confirmation/target metadata. We encode the seven floats plus the
@@ -82,6 +91,18 @@ class CommandInt:
     payload: bytes
 
 
+@dataclass(frozen=True)
+class AttitudeRate:
+    """A ``GIMBAL_MANAGER_SET_ATTITUDE`` that sets only the pitch and yaw
+    rates: its quaternion is NaN, which leaves the angle unset."""
+
+    target_system: int
+    target_component: int
+    flags: int
+    pitch_rate_dps: float
+    yaw_rate_dps: float
+
+
 def encode_gimbal_manager_pitchyaw(
     pitch_deg: float,
     yaw_deg: float,
@@ -94,14 +115,13 @@ def encode_gimbal_manager_pitchyaw(
 ) -> CommandLong:
     """Compose ``MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW`` (1000).
 
-    Pitch and yaw are degrees in the gimbal manager's reference frame.
-    By default the manager treats yaw as absolute (earth-frame, north
-    referenced); ``flags`` toggles body-relative or pitch/yaw-lock
-    behaviour. Rates are degrees per second and are zero for
-    pure-position commands. Gimbal device id 0 means "the primary
-    gimbal". ``target_component`` defaults to 1 (the autopilot's
-    built-in gimbal manager); override after discovering an alternate
-    manager via ``GIMBAL_MANAGER_INFORMATION``.
+    Pitch (positive up) and yaw (positive right) are degrees. Pitch and yaw
+    are relative to the vehicle unless ``flags`` locks the axis: to the
+    horizon for pitch, to north for yaw. A NaN angle is unset, so NaN angles
+    with finite rates turn the gimbal until another command. Rates are
+    degrees per second and are zero for pure-position commands. Gimbal
+    device id 0 means every gimbal of the manager. ``target_component``
+    defaults to 1 (the autopilot's built-in gimbal manager).
 
     Param slots (per MAVLink common.xml): p1 pitch, p2 yaw, p3 pitch
     rate, p4 yaw rate, p5 flags, p6 reserved (0), p7 gimbal_device_id.
@@ -118,6 +138,26 @@ def encode_gimbal_manager_pitchyaw(
         float(flags),
         0.0,
         float(gimbal_device_id),
+    )
+
+
+def encode_request_message(
+    message_id: int, target_system: int, target_component: int = 0
+) -> CommandLong:
+    """Compose ``MAV_CMD_REQUEST_MESSAGE`` (512): ask for one message, by
+    default of every component of the system."""
+
+    return _build_long(
+        MAV_CMD_REQUEST_MESSAGE,
+        target_system,
+        target_component,
+        float(message_id),
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
     )
 
 

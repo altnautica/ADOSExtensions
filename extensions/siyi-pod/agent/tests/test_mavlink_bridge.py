@@ -7,6 +7,7 @@ import math
 from pymavlink.dialects.v20 import common as mavlink2
 
 from altnautica_siyi_pod.mavlink_bridge import (
+    COMP_CAMERA,
     COMP_GIMBAL,
     SiyiMavlinkBridge,
     euler_to_quaternion,
@@ -53,24 +54,21 @@ async def test_attitude_frame_decodes():
     assert msg.get_type() == "GIMBAL_DEVICE_ATTITUDE_STATUS"
     assert len(msg.q) == 4
     assert math.isclose(sum(v * v for v in msg.q), 1.0, rel_tol=1e-5)
+    # Roll and pitch to the horizon, yaw relative to the vehicle's nose; the
+    # rates and the way to north are unknown, not zero.
+    assert msg.flags == 4 + 8 + 32
+    assert math.isnan(msg.angular_velocity_z)
+    assert math.isnan(msg.delta_yaw)
 
 
-async def test_distance_frame_decodes_with_range():
+async def test_the_zoom_factor_goes_out_as_the_camera():
     ctx = _FakeCtx()
     bridge = SiyiMavlinkBridge(ctx, system_id=1)
-    await bridge.send_distance(42.0)
+    await bridge.send_zoom(4.5)
     frame, comp = ctx.mavlink.sent[0]
-    assert comp == COMP_GIMBAL
+    assert comp == COMP_CAMERA
     msg = _decode(frame)
-    assert msg.get_type() == "DISTANCE_SENSOR"
-    assert msg.current_distance == 4200  # centimetres
-    assert msg.max_distance == 0xFFFF  # uint16 cm field ceiling (655.35 m)
-
-
-async def test_distance_frame_clamps_beyond_field_ceiling():
-    ctx = _FakeCtx()
-    bridge = SiyiMavlinkBridge(ctx, system_id=1)
-    await bridge.send_distance(900.0)  # beyond the uint16-cm ceiling
-    frame, _comp = ctx.mavlink.sent[0]
-    msg = _decode(frame)
-    assert msg.current_distance == 0xFFFF  # saturates; true range is in telemetry
+    assert msg.get_type() == "NAMED_VALUE_FLOAT"
+    assert msg.get_srcComponent() == COMP_CAMERA
+    assert msg.name == "ZOOM"
+    assert msg.value == 4.5

@@ -21,8 +21,9 @@ import time
 from typing import Any
 
 from altnautica_siyi_pod import commands as C
-from altnautica_siyi_pod.geolocation import geolocate
+from altnautica_siyi_pod.laser import LaserRefused
 from altnautica_siyi_pod.pod import PodUnsupported
+from altnautica_siyi_pod.session import SiyiTimeout
 from altnautica_siyi_pod.transport import DEFAULT_HOST, DEFAULT_PORT
 
 log = logging.getLogger(__name__)
@@ -83,12 +84,11 @@ _ACTION_KEYS = (
 # Per-press zoom step, in absolute-zoom units.
 _ZOOM_STEP = 1.0
 
+# How often the pod is asked whether it records and which gimbal mode it is in.
+_CAMERA_INFO_S = 1.0
 
-class LaserDisarmed(Exception):
-    """The rangefinder was asked to fire while the operator has not armed it."""
-
-
-LASER_DISARMED_REASON = "The rangefinder is not armed; arm it in the pod settings"
+# How long after a record toggle the pod may still report the old state.
+_RECORD_SETTLE_S = 3.0
 
 
 def _monotonic() -> float:
@@ -99,9 +99,9 @@ class ControlMixin:
     """Applies the per-drone config to the pod.
 
     Mixed into :class:`~altnautica_siyi_pod.plugin.SiyiPodPlugin`, which owns
-    ``_ctx``, ``_pod``, ``_bridge``, ``_pose``, ``_state``, ``_applied``,
-    ``_nonces``, ``_state_cfg``, ``_state_cfg_read_at`` and
-    ``_last_laser_target`` and supplies ``_cfg`` and ``_try_renegotiate``.
+    ``_ctx``, ``_pod``, ``_state``, ``_applied``, ``_nonces``, ``_state_cfg``,
+    ``_state_cfg_read_at``, ``_camera_info_at`` and ``_record_toggled_at`` and
+    supplies ``_cfg``, ``_try_renegotiate`` and ``_measure_laser``.
     """
 
     async def _control_loop(self) -> None:
@@ -215,21 +215,22 @@ class ControlMixin:
                 await pod.set_zoom(float(value))
             elif key == "gimbal_mode":
                 await pod.set_mode(str(value))
-                self._state.gimbal_mode = str(value)
+                await self._refresh_camera_info()
             elif key == "palette":
                 await pod.set_palette(int(value))
                 self._state.palette = int(value)
             elif key == "thermal_gain":
                 await pod.set_gain(bool(value))
             elif key == "recording":
-                # The record toggle drives the pod's start/stop through its
-                # single toggle command: send it only when the desired state
-                # differs from what the pod is doing, and track the result so
-                # the Skill Bar reflects it.
-                desired = bool(value)
-                if desired != self._state.recording:
-                    await pod.toggle_record()
-                    self._state.recording = desired
+                if await pod.set_recording(bool(value)):
+                    self._record_toggled_at = _monotonic()
+                await self._refresh_camera_info()
+        except (SiyiTimeout, ValueError) as exc:
+            log.warning("control %s failed: %s", key, exc)
+            if key == "recording":
+                # The pod did not say whether it records, so nothing was
+                # toggled: ask again on the next tick.
+                self._applied.pop(key, None)
         except PodUnsupported as exc:
             log.info("ignoring unsupported control %s: %s", key, exc)
         except Exception as exc:  # noqa: BLE001
@@ -243,59 +244,52 @@ class ControlMixin:
                 await pod.take_photo()
             elif key == "record_nonce":
                 await pod.toggle_record()
-                # Keep the read-back in step with the toggle so the record
-                # Skill reflects it whether it was fired by the tool or the
-                # Skill Bar.
-                self._state.recording = not self._state.recording
+                self._record_toggled_at = _monotonic()
+                await self._refresh_camera_info()
             elif key == "recenter_nonce":
                 await pod.center()
             elif key == "laser_fire_nonce":
                 await self._measure_laser()
-        except (PodUnsupported, LaserDisarmed) as exc:
+        except (PodUnsupported, LaserRefused) as exc:
             log.info("ignoring action %s: %s", key, exc)
         except Exception as exc:  # noqa: BLE001
             log.warning("action %s failed: %s", key, exc)
 
-    async def _measure_laser(self) -> float:
-        """Fire the rangefinder, mirror the range to the flight controller, and
-        (when a vehicle pose is available) resolve the geolocated target the
-        geolocate tool returns. Returns the measured slant range. Shared by the
-        laser-fire one-shot and the laser/geolocate tools.
+    async def _poll_camera_info(self) -> None:
+        """Refresh the camera information when it is due."""
+        if _monotonic() - self._camera_info_at >= _CAMERA_INFO_S:
+            await self._refresh_camera_info()
 
-        Refuses with :class:`LaserDisarmed` unless the operator has armed the
-        rangefinder (``laser_enabled``), read fresh rather than from the cache
-        so a disarm takes effect at once."""
+    async def _refresh_camera_info(self) -> None:
+        """Read back whether the pod records and its gimbal mode."""
         pod = self._pod
-        assert pod is not None
-        armed = await self._cfg("laser_enabled", False) is True
-        self._state.laser_enabled = armed
-        if not armed:
-            raise LaserDisarmed(LASER_DISARMED_REASON)
-        range_m = await pod.read_laser_range()
-        self._state.laser_range_m = range_m
-        self._state.laser_range_at = int(time.time() * 1000)
-        if self._bridge is not None:
-            await self._bridge.send_distance(range_m)
-        self._last_laser_target = None
-        if self._pose.ready:
-            att = self._state
-            target = geolocate(
-                vehicle_lat_deg=self._pose.lat_deg,
-                vehicle_lon_deg=self._pose.lon_deg,
-                vehicle_rel_alt_m=self._pose.rel_alt_m,
-                vehicle_yaw_deg=self._pose.yaw_deg,
-                gimbal_yaw_deg=att.yaw_deg or 0.0,
-                gimbal_pitch_deg=att.pitch_deg or 0.0,
-                slant_range_m=range_m,
-            )
-            self._last_laser_target = {
-                "lat_deg": target.lat_deg,
-                "lon_deg": target.lon_deg,
-                "rel_alt_m": target.rel_alt_m,
-                "slant_range_m": target.slant_range_m,
-                "bearing_deg": target.bearing_deg,
-            }
-        return range_m
+        if pod is None:
+            return
+        self._camera_info_at = _monotonic()
+        try:
+            info = await pod.read_camera_info()
+        except Exception:  # noqa: BLE001
+            log.debug("siyi camera information read failed", exc_info=True)
+            return
+        if info.gimbal_mode is not None:
+            self._state.gimbal_mode = info.gimbal_mode
+        self._state.recording = info.recording
+        await self._follow_recording(info.recording)
+
+    async def _follow_recording(self, recording: bool) -> None:
+        """Bring the ``recording`` setting back to what the pod does when the
+        two part: the pod stopped by itself, never started, or was toggled by a
+        nonce. A setting left behind would make the operator's next press ask
+        for what it already says."""
+        applied = self._applied.get("recording")
+        if applied is None or bool(applied) == recording:
+            return
+        if _monotonic() - self._record_toggled_at < _RECORD_SETTLE_S:
+            return
+        if await self._cfg("recording", None) != applied:
+            return  # a newer press, not applied yet
+        self._applied["recording"] = recording
+        await self._set_cfg("recording", recording)
 
     # -- one-shot Skill actions -------------------------------------------
     async def _fire_action(self, key: str) -> None:
@@ -319,7 +313,7 @@ class ControlMixin:
                 await self._step_zoom(_ZOOM_STEP)
             elif key == "zoom_out":
                 await self._step_zoom(-_ZOOM_STEP)
-        except (PodUnsupported, LaserDisarmed) as exc:
+        except (PodUnsupported, LaserRefused) as exc:
             log.info("ignoring skill %s: %s", key, exc)
         except Exception as exc:  # noqa: BLE001
             log.warning("skill %s failed: %s", key, exc)

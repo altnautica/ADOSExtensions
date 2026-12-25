@@ -3,12 +3,14 @@
 The plugin's own GCS half is the primary control surface, but registering the
 pod as standard MAVLink components lets the built-in Mission Control gimbal panel,
 the autopilot, and any third-party MAVLink ground station see it for free. This
-module builds the frames the pod mirrors upward:
+module builds the frames the pod mirrors upward: ``GIMBAL_DEVICE_ATTITUDE_STATUS``
+(285) under the gimbal component (154), so the gimbal panel shows live attitude,
+and the zoom factor as ``NAMED_VALUE_FLOAT`` ``ZOOM`` under the camera component
+(100), so the agent knows how wide the camera sees when it places a detection.
 
-* ``GIMBAL_DEVICE_ATTITUDE_STATUS`` (284) under the gimbal component (154) so the
-  gimbal panel shows live attitude;
-* ``DISTANCE_SENSOR`` (132) under the same component so the laser range can reach
-  the flight controller.
+The laser range is not mirrored. It is a slant range along wherever the camera
+points, and a flight controller that takes a ``DISTANCE_SENSOR`` reads it as the
+height above the ground.
 
 Frames are real MAVLink v2 built with pymavlink (provided by the host venv) and
 sent through ``ctx.mavlink.send`` under a component the plugin has registered.
@@ -32,9 +34,13 @@ log = logging.getLogger(__name__)
 COMP_GIMBAL = 154
 COMP_CAMERA = 100
 
-# DISTANCE_SENSOR type + orientation enums.
-_MAV_DISTANCE_SENSOR_LASER = 3
-_MAV_SENSOR_ROTATION_PITCH_270 = 25  # facing straight down (nadir default)
+# The name the agent reads the zoom factor under.
+_ZOOM_NAME = b"ZOOM"
+
+# GIMBAL_DEVICE_FLAGS of the pod's attitude: roll and pitch relative to the
+# horizon (ROLL_LOCK 4, PITCH_LOCK 8), yaw from the encoder on the airframe
+# (YAW_IN_VEHICLE_FRAME 32).
+_ATTITUDE_FLAGS = 4 | 8 | 32
 
 # Decoder for inbound deliveries, built on first use. It holds no signing key,
 # so a signed frame decodes without a signature check (the router already
@@ -95,11 +101,14 @@ class SiyiMavlinkBridge:
         # One MAVLink packer per source component (srcComponent stamps the frame).
         from pymavlink.dialects.v20 import common as mavlink2
 
-        self._mav = mavlink2
         self._gimbal_mav = mavlink2.MAVLink(
             None, srcSystem=system_id, srcComponent=COMP_GIMBAL
         )
         self._gimbal_mav.robust_parsing = True
+        self._camera_mav = mavlink2.MAVLink(
+            None, srcSystem=system_id, srcComponent=COMP_CAMERA
+        )
+        self._camera_mav.robust_parsing = True
 
     def _time_boot_ms(self) -> int:
         return int((time.monotonic() - self._boot) * 1000) & 0xFFFFFFFF
@@ -112,32 +121,14 @@ class SiyiMavlinkBridge:
             0,  # target_system
             0,  # target_component
             self._time_boot_ms(),
-            0,  # flags
+            _ATTITUDE_FLAGS,
             q,
-            0.0,  # angular_velocity_x
-            0.0,  # angular_velocity_y
-            0.0,  # angular_velocity_z
+            math.nan,  # angular_velocity_x: NaN for unknown
+            math.nan,  # angular_velocity_y
+            math.nan,  # angular_velocity_z
             0,  # failure_flags
-        )
-        return msg.pack(self._gimbal_mav)
-
-    def build_distance_frame(
-        self, range_m: float, *, orientation: int = _MAV_SENSOR_ROTATION_PITCH_270
-    ) -> bytes:
-        # DISTANCE_SENSOR distances are uint16 centimetres, so the field
-        # saturates at 655.35 m. A pod range beyond that clamps here; the true
-        # metric range always rides the pod telemetry (siyi.pod.state), which is
-        # not field-width bound.
-        cm = max(0, int(round(range_m * 100)))
-        msg = self._gimbal_mav.distance_sensor_encode(
-            self._time_boot_ms(),
-            50,  # min_distance, 0.5 m rangefinder floor
-            0xFFFF,  # max_distance, the field ceiling (655.35 m)
-            min(cm, 0xFFFF),  # current_distance (cm), clamped to the field
-            _MAV_DISTANCE_SENSOR_LASER,
-            0,  # id
-            orientation,
-            0,  # covariance
+            math.nan,  # delta_yaw: NaN for unknown
+            math.nan,  # delta_yaw_velocity
         )
         return msg.pack(self._gimbal_mav)
 
@@ -150,9 +141,14 @@ class SiyiMavlinkBridge:
         except Exception:  # noqa: BLE001
             log.debug("gimbal attitude mirror failed", exc_info=True)
 
-    async def send_distance(self, range_m: float) -> None:
+    async def send_zoom(self, zoom: float) -> None:
+        """The camera's zoom factor, 1.0 for the wide end."""
         try:
-            frame = self.build_distance_frame(range_m)
-            await self._ctx.mavlink.send(frame, component_id=COMP_GIMBAL)
+            msg = self._camera_mav.named_value_float_encode(
+                self._time_boot_ms(), _ZOOM_NAME, zoom
+            )
+            await self._ctx.mavlink.send(
+                msg.pack(self._camera_mav), component_id=COMP_CAMERA
+            )
         except Exception:  # noqa: BLE001
-            log.debug("distance sensor mirror failed", exc_info=True)
+            log.debug("zoom mirror failed", exc_info=True)

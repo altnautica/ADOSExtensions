@@ -9,6 +9,9 @@ SDK document. Nothing here is a guess: a control whose wire format is not known
 is not implemented at all, because an unrecognised opcode on embedded gimbal
 firmware is not reliably a no-op — it can trip a fault state or collide with a
 real vendor command on a pod carried by a flying aircraft.
+
+Angles here are the aircraft's: pitch up and yaw right are positive. The pod
+counts yaw the other way, so the sign turns in this module and nowhere else.
 """
 
 from __future__ import annotations
@@ -24,8 +27,8 @@ CMD_MANUAL_ZOOM = 0x05
 CMD_MANUAL_FOCUS = 0x06
 CMD_GIMBAL_SPEED = 0x07
 CMD_CENTER = 0x08
-CMD_GIMBAL_INFO = 0x0A
-CMD_FUNCTION_FEEDBACK = 0x0C  # photo / record / gimbal motion mode
+CMD_CAMERA_INFO = 0x0A  # recording status and gimbal motion mode
+CMD_FUNCTION = 0x0C  # photo / record / gimbal motion mode; the pod never acks it
 CMD_GIMBAL_ATTITUDE = 0x0D
 CMD_SET_GIMBAL_ATTITUDE = 0x0E
 CMD_ABSOLUTE_ZOOM = 0x0F
@@ -37,7 +40,7 @@ CMD_SET_ENCODING = 0x21
 CMD_DATA_STREAM = 0x25
 CMD_THERMAL_GAIN = 0x38  # gain high / low (thermal models)
 
-# Function-feedback (0x0C) sub-function codes.
+# Function (0x0C) sub-function codes.
 FUNC_TAKE_PHOTO = 0x00
 FUNC_RECORD_TOGGLE = 0x02
 FUNC_MOTION_LOCK = 0x03
@@ -55,6 +58,11 @@ _GIMBAL_MODE_FUNC = {
     "follow": FUNC_MOTION_FOLLOW,
     "fpv": FUNC_MOTION_FPV,
 }
+
+# The 0x0A reply's gimbal_motion_mode and record_sta.
+_GIMBAL_MODE_NAMES = {0: "lock", 1: "follow", 2: "fpv"}
+RECORD_ON = 1
+RECORD_NO_CARD = 2
 
 
 class Command(NamedTuple):
@@ -78,8 +86,8 @@ def request_gimbal_attitude() -> Command:
     return Command(CMD_GIMBAL_ATTITUDE)
 
 
-def request_gimbal_info() -> Command:
-    return Command(CMD_GIMBAL_INFO)
+def request_camera_info() -> Command:
+    return Command(CMD_CAMERA_INFO)
 
 
 def request_current_zoom() -> Command:
@@ -105,7 +113,7 @@ def gimbal_speed(yaw: int, pitch: int) -> Command:
 
 def set_gimbal_attitude(yaw_deg: float, pitch_deg: float) -> Command:
     """Absolute-angle command. Angles are transmitted x10 as int16."""
-    yaw = int(round(yaw_deg * 10))
+    yaw = int(round(-yaw_deg * 10))
     pitch = int(round(pitch_deg * 10))
     return Command(CMD_SET_GIMBAL_ATTITUDE, struct.pack("<hh", yaw, pitch))
 
@@ -115,11 +123,11 @@ def center() -> Command:
 
 
 def set_gimbal_mode(mode: str) -> Command:
-    """Motion mode: lock | follow | fpv (via the 0x0C function feedback)."""
+    """Motion mode: lock | follow | fpv."""
     func = _GIMBAL_MODE_FUNC.get(mode)
     if func is None:
         raise ValueError(f"unknown gimbal mode: {mode!r}")
-    return Command(CMD_FUNCTION_FEEDBACK, bytes([func]))
+    return Command(CMD_FUNCTION, bytes([func]))
 
 
 # --- camera control ---------------------------------------------------------
@@ -130,18 +138,16 @@ def manual_zoom(direction: int) -> Command:
 
 def absolute_zoom(zoom: float) -> Command:
     """Absolute zoom as integer + tenths (e.g. 4.5x -> int 4, frac 5)."""
-    zoom = max(1.0, float(zoom))
-    integer = int(zoom)
-    frac = int(round((zoom - integer) * 10)) % 10
+    integer, frac = divmod(int(round(max(1.0, float(zoom)) * 10)), 10)
     return Command(CMD_ABSOLUTE_ZOOM, bytes([integer, frac]))
 
 
 def take_photo() -> Command:
-    return Command(CMD_FUNCTION_FEEDBACK, bytes([FUNC_TAKE_PHOTO]))
+    return Command(CMD_FUNCTION, bytes([FUNC_TAKE_PHOTO]))
 
 
 def record_toggle() -> Command:
-    return Command(CMD_FUNCTION_FEEDBACK, bytes([FUNC_RECORD_TOGGLE]))
+    return Command(CMD_FUNCTION, bytes([FUNC_RECORD_TOGGLE]))
 
 
 # --- thermal (thermal models only; gated by the capability profile) ---------
@@ -184,6 +190,38 @@ def set_data_stream(stream_type: int, frequency_hz: int) -> Command:
 
 
 # --- decoders ---------------------------------------------------------------
+def decode_firmware(data: bytes) -> str | None:
+    """The camera firmware version of a 0x01 reply: patch, minor, major, then
+    a byte to ignore. ``None`` while the camera is still starting, which it
+    reports as all zeros."""
+    if len(data) < 4:
+        raise ValueError(f"firmware reply too short: {len(data)} bytes")
+    patch, minor, major = data[0], data[1], data[2]
+    return f"v{major}.{minor}.{patch}" if any(data[:3]) else None
+
+
+class CameraInfo(NamedTuple):
+    """What the pod is doing, from a 0x0A reply."""
+
+    # RECORD_ON, RECORD_NO_CARD, or anything else for not recording.
+    record_status: int
+    # lock | follow | fpv; ``None`` for a mode the SDK does not name.
+    gimbal_mode: str | None
+
+    @property
+    def recording(self) -> bool:
+        return self.record_status == RECORD_ON
+
+
+def decode_camera_info(data: bytes) -> CameraInfo:
+    """Decode a 0x0A reply. Older firmware leaves out its last bytes."""
+    if len(data) < 5:
+        raise ValueError(f"camera information reply too short: {len(data)} bytes")
+    return CameraInfo(
+        record_status=data[3], gimbal_mode=_GIMBAL_MODE_NAMES.get(data[4])
+    )
+
+
 class GimbalAttitude(NamedTuple):
     yaw_deg: float
     pitch_deg: float
@@ -199,21 +237,29 @@ def decode_gimbal_attitude(data: bytes) -> GimbalAttitude:
         raise ValueError(f"gimbal attitude reply too short: {len(data)} bytes")
     yaw, pitch, roll, yv, pv, rv = struct.unpack_from("<hhhhhh", data, 0)
     return GimbalAttitude(
-        yaw_deg=yaw / 10.0,
+        yaw_deg=-yaw / 10.0,
         pitch_deg=pitch / 10.0,
         roll_deg=roll / 10.0,
-        yaw_rate=yv / 10.0,
+        yaw_rate=-yv / 10.0,
         pitch_rate=pv / 10.0,
         roll_rate=rv / 10.0,
     )
 
 
-def decode_laser_range(data: bytes) -> float:
-    """Decode a 0x15 reply: uint16 range in decimetres -> metres."""
+# The shortest range the pod reports, in decimetres.
+_LASER_MIN_DM = 50
+
+
+def decode_laser_range(data: bytes) -> float | None:
+    """Decode a 0x15 reply: uint16 range in decimetres -> metres.
+
+    ``None`` when there was no return: the pod reports 0 for anything outside
+    the 5 to 1200 m it can measure.
+    """
     if len(data) < 2:
         raise ValueError(f"laser range reply too short: {len(data)} bytes")
     (decimetres,) = struct.unpack_from("<H", data, 0)
-    return decimetres / 10.0
+    return decimetres / 10.0 if decimetres >= _LASER_MIN_DM else None
 
 
 def decode_current_zoom(data: bytes) -> float:

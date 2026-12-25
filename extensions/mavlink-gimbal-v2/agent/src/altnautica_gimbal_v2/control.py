@@ -63,12 +63,19 @@ class GimbalControlMixin:
     # Provided by the plugin class.
     _point_at: Callable[..., Awaitable[dict]]
     _refresh_settings: Callable[[], Awaitable[None]]
+    _ask_for_manager: Callable[[], None]
+    # Provided by the aim loop.
+    _disengage: Callable[..., None]
+    _check_lock_expired: Callable[[], Awaitable[None]]
+    _publish_aim_state: Callable[[bool, str | None, int | None], Awaitable[None]]
 
     async def _control_loop(self) -> None:
         period = 1.0 / _CONTROL_HZ
         while True:
             await asyncio.sleep(period)
             try:
+                self._ask_for_manager()
+                await self._check_lock_expired()
                 await self.poll_control_once()
             except asyncio.CancelledError:
                 raise
@@ -76,7 +83,8 @@ class GimbalControlMixin:
                 log.warning("gimbal control tick failed: %s", exc)
 
     async def _refresh_state(self, ctx: Any) -> None:
-        """Re-read the persistent state keys and publish a rate-mode change."""
+        """Re-read the persistent state keys and publish what changed."""
+        before = (self._aim_active, self._rate_mode)
         for key in _STATE_KEYS:
             try:
                 value = await ctx.config.get(key, None)
@@ -89,6 +97,10 @@ class GimbalControlMixin:
                 self._aim_active = bool(value)
             else:
                 self._rate_mode = bool(value)
+        if (self._aim_active, self._rate_mode) != before:
+            self._disengage()
+            if not self._aim_active:
+                await self._publish_aim_state(False, None, None)
         # Publish the rate-mode Skill state on change, so the Skill Bar toggle
         # reflects the mode the loop is actually in rather than a permanent idle.
         if self._rate_mode != self._last_rate_published:
@@ -149,6 +161,7 @@ class GimbalControlMixin:
                 log.warning("gimbal ROI command is malformed: %r", roi)
             elif driver is not None and session is not None:
                 try:
+                    self._disengage(repeats=0)
                     await driver.set_roi_location(session, float(lat), float(lon), float(alt))
                 except Exception as exc:  # noqa: BLE001
                     log.warning("gimbal ROI lock failed: %s", exc)
@@ -157,6 +170,7 @@ class GimbalControlMixin:
             driver, session = self._driver, self._session
             if driver is not None and session is not None:
                 try:
+                    self._disengage(repeats=0)
                     await driver.clear_roi(session)
                 except Exception as exc:  # noqa: BLE001
                     log.warning("gimbal ROI release failed: %s", exc)
@@ -164,7 +178,7 @@ class GimbalControlMixin:
 
     async def _fire_action(self, key: str) -> None:
         if key == "recenter":
-            await self._point_at(0.0, 0.0, recenter_model=True)
+            await self._point_at(0.0, 0.0)
         elif key == "nadir":
             await self._point_at(self._nadir_pitch, 0.0)
 

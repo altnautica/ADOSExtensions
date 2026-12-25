@@ -62,7 +62,7 @@ async def test_open_failure_is_retried_until_the_link_comes_up(sleeps):
     # A fixed interval between attempts.
     assert sleeps.delays == [2.0, 2.0]
     reply = await session.request(C.request_hardware_id())
-    assert reply.data[0] == HW_ZT30
+    assert reply.cmd_id == C.CMD_HARDWARE_ID
     await session.stop()
 
 

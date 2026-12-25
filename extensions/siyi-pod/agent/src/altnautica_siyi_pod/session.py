@@ -1,16 +1,18 @@
 """The single owner of the SIYI transport session.
 
 A SIYI optical pod is one device that a smart-camera plugin drives from several
-places at once: a gimbal loop, a telemetry poller, a laser/geolocation path, an
-AI-track republisher, and the operator's config-driven control loop. They must
-not each poke the socket. :class:`SiyiSession` owns the one transport and is the
-only writer:
+places at once: a gimbal loop, a telemetry poller, a laser/geolocation path, and
+the operator's config-driven control loop. They must not each poke the socket.
+:class:`SiyiSession` owns the one transport and is the only writer:
 
-* every request goes out under a lock (a serialized command queue) with a fresh
-  sequence number, and its reply is correlated back by that sequence number with
-  a bounded timeout and re-emit;
-* unsolicited frames the pod pushes (streamed attitude, a laser result, an
-  AI-track box) fan out to any number of subscribers by command id;
+* every request goes out under a lock (a serialized command queue), so at most
+  one is waiting for its reply, which is the next frame of the same command id,
+  with a bounded timeout and re-emit. The SDK does not say that a reply repeats
+  the request's sequence number, so nothing depends on it;
+* a command the pod never answers (photo, record, motion mode) goes out once:
+  waiting for a reply would only send it again;
+* unsolicited frames the pod pushes (streamed attitude, a laser result) fan out
+  to any number of subscribers by command id;
 * a liveness signal (the count of frames received) lets a watchdog tell a
   live-but-silent link from a working one;
 * a supervisor keeps the link up: when the transport fails to open, or reports
@@ -65,7 +67,8 @@ class SiyiSession:
         self._reconnect_s = reconnect_s
         self._buffer = b""
         self._seq = 0
-        self._pending: dict[int, asyncio.Future[Frame]] = {}
+        # The one request waiting for a reply: its command id and future.
+        self._waiting: tuple[int, asyncio.Future[Frame]] | None = None
         self._subscribers: list[tuple[int | None, PushHandler]] = []
         self._reconnect_listeners: list[Callable[[], None]] = []
         self._send_lock = asyncio.Lock()
@@ -156,10 +159,9 @@ class SiyiSession:
 
     def _mark_down(self) -> None:
         self._up = False
-        for fut in self._pending.values():
-            if not fut.done():
-                fut.set_exception(SiyiTimeout("SIYI link went down"))
-        self._pending.clear()
+        if self._waiting is not None and not self._waiting[1].done():
+            self._waiting[1].set_exception(SiyiTimeout("SIYI link went down"))
+        self._waiting = None
 
     async def _close_transport(self) -> None:
         try:
@@ -173,11 +175,13 @@ class SiyiSession:
         frames, self._buffer = iter_frames(self._buffer)
         for frame in frames:
             self.frames_received += 1
-            fut = self._pending.pop(frame.seq, None)
-            if fut is not None and not fut.done():
-                fut.set_result(frame)
-                # A correlated reply is not also fanned out as a push.
-                continue
+            if self._waiting is not None and self._waiting[0] == frame.cmd_id:
+                fut = self._waiting[1]
+                self._waiting = None
+                if not fut.done():
+                    fut.set_result(frame)
+                    # A request's reply is not also fanned out as a push.
+                    continue
             self._fanout(frame)
 
     def _fanout(self, frame: Frame) -> None:
@@ -219,36 +223,32 @@ class SiyiSession:
             raise SiyiTimeout("SIYI link is down")
 
     async def request(self, command: Command) -> Frame:
-        """Send a command and await the pod's correlated reply."""
+        """Send a command and await the pod's reply to it, repeating the
+        command when none comes. Only for a command that may run twice."""
         self._require_up()
         async with self._send_lock:
             last_exc: Exception | None = None
             for _attempt in range(self._retries + 1):
                 self._require_up()
-                seq = self._next_seq()
-                fut: asyncio.Future[Frame] = (
-                    self._loop.create_future()
-                    if self._loop is not None
-                    else asyncio.get_running_loop().create_future()
-                )
-                self._pending[seq] = fut
+                fut: asyncio.Future[Frame] = asyncio.get_running_loop().create_future()
+                self._waiting = (command.cmd_id, fut)
                 frame = build_frame(
-                    command.cmd_id, command.data, seq=seq, need_ack=True
+                    command.cmd_id, command.data, seq=self._next_seq(), need_ack=True
                 )
                 try:
                     await self._transport.send(frame)
                     return await asyncio.wait_for(fut, timeout=self._timeout_s)
                 except (asyncio.TimeoutError, TimeoutError) as exc:
                     last_exc = exc
-                    self._pending.pop(seq, None)
-                    continue
+                finally:
+                    self._waiting = None
             raise SiyiTimeout(
                 f"no reply to cmd {command.cmd_id:#04x} after "
                 f"{self._retries + 1} attempts"
             ) from last_exc
 
     async def command(self, command: Command) -> None:
-        """Fire-and-forget a command (no reply awaited)."""
+        """Send a command once, awaiting no reply."""
         self._require_up()
         async with self._send_lock:
             seq = self._next_seq()

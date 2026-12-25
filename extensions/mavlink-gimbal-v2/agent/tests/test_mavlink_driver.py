@@ -1,6 +1,6 @@
 """Driver tests.
 
-The driver emits four kinds of commands. The mock router records each
+The driver emits a handful of commands. The mock router records each
 ``send_command`` call so the tests assert command id and parameter
 values directly. The round-trip test injects a synthesized
 ``GIMBAL_DEVICE_ATTITUDE_STATUS`` and verifies the session state
@@ -10,6 +10,7 @@ updates accordingly.
 from __future__ import annotations
 
 import asyncio
+import math
 from typing import Any
 
 import pytest
@@ -238,6 +239,38 @@ async def test_command_rate_emits_pitchyaw_with_rate_fields(
     assert len(pitchyaw) == 1
     assert pitchyaw[0].param3 == 10.0
     assert pitchyaw[0].param4 == -5.0
+    # The angles are unset: a manager given finite angles goes to them and
+    # never reads the rates.
+    assert math.isnan(pitchyaw[0].param1)
+    assert math.isnan(pitchyaw[0].param2)
+
+
+@pytest.mark.asyncio
+async def test_a_rate_does_not_push_an_axis_past_its_reported_limit(
+    driver: MavlinkGimbalDriver, router: MockRouter
+) -> None:
+    candidates = await driver.discover()
+    session = await driver.open(
+        candidates[0], config={"limits": {"pitch_min_deg": -45.0, "yaw_max_deg": 90.0}}
+    )
+    driver.on_attitude_status(session, pitch_deg=-45.5, yaw_deg=90.0, roll_deg=0.0)
+    await driver.command_rate(session, pitch_rate_dps=-10.0, yaw_rate_dps=5.0)
+    assert (router.sent[-1].param3, router.sent[-1].param4) == (0.0, 0.0)
+    # Back inside is allowed.
+    await driver.command_rate(session, pitch_rate_dps=10.0, yaw_rate_dps=-5.0)
+    assert (router.sent[-1].param3, router.sent[-1].param4) == (10.0, -5.0)
+
+
+@pytest.mark.asyncio
+async def test_state_angles_are_the_reported_ones_not_the_commanded(
+    driver: MavlinkGimbalDriver, router: MockRouter
+) -> None:
+    candidates = await driver.discover()
+    session = await driver.open(candidates[0], config={})
+    driver.on_attitude_status(session, pitch_deg=-5.0, yaw_deg=10.0, roll_deg=0.0)
+    await driver.command_attitude(session, pitch_deg=-60.0, yaw_deg=80.0)
+    state = driver.get_state(session)
+    assert (state.pitch_deg, state.yaw_deg, state.mode) == (-5.0, 10.0, "manual")
 
 
 @pytest.mark.asyncio
