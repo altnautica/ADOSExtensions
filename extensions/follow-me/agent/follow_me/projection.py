@@ -11,27 +11,29 @@ The pipeline:
 1. A pinhole model turns the box **bottom-centre** (the subject's feet, the
    point that actually touches the ground) into a unit ray in the camera
    optical frame.
-2. The ray is rotated by the camera mount, then the gimbal (if the camera is
-   gimbal-pointed), then the vehicle body-to-NED attitude.
+2. The ray is rotated by the camera's own pitch and yaw, then, for a camera
+   the airframe carries, by the vehicle's attitude. A stabilised gimbal holds
+   its pitch against the horizon, so there only a heading is added.
 3. Up to three independent range cues are formed:
 
    * ``ground``: the ray intersected with flat ground ``agl_m`` below the
      vehicle. Its error grows with the height error over the tangent of the
-     depression angle, so a rangefinder height is trusted far more than a
-     barometric one.
+     depression angle, so a height the rangefinder reads now is trusted far
+     more than one held from its last reading or taken from the EKF.
    * ``box_height``: an adult subject is about 1.70 m tall, so the slant
      range is ``f_y * 1.70 / h_px``. Only used when the box touches no frame
      edge (a clipped box is shorter than the subject).
    * ``lidar``: the planar scan return at the subject's bearing, accepted only
-     when it agrees with the other cues within 25 % (a planar scanner at
-     follow height usually sees the scenery behind the subject, not the
-     subject).
+     when it agrees with the other cues within 25 % and the beam is between
+     :data:`LIDAR_BODY_MIN_M` and the subject's height above the ground at
+     that range. A planar scanner at follow height passes over the subject
+     unless the vehicle leans toward it, and what it then sees is the scenery.
 
 4. The cues are fused by inverse variance. The fused horizontal range and the
    feet-ray bearing give the subject's north/east offset from the vehicle.
 
 All angles are radians internally; attitude is radians (as in the MAVLink
-ATTITUDE message) and mount/gimbal angles are degrees at the public edges.
+ATTITUDE message) and camera angles are degrees at the public edges.
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from follow_me.height import AGL_HELD, AGL_RANGEFINDER
 from follow_me.ranging import (
     RangeCue,
     Scan,
@@ -54,14 +57,13 @@ SUBJECT_HEIGHT_M = 1.70
 # Width-to-height ratio of a standing person's box, for the predicted box.
 SUBJECT_ASPECT = 0.41
 
-# The rangefinder is the AGL source only while the vehicle tilt is below this:
-# past it the beam no longer measures height straight down.
-_MAX_RANGEFINDER_TILT_RAD = math.radians(30.0)
 # Height-error sigma of each AGL source, metres. A downward ToF rangefinder is
-# good to a few centimetres; the barometric height drifts and does not follow
-# the terrain at all.
-_AGL_SIGMA_RNG_M = 0.3
-_AGL_SIGMA_BARO_M = 1.5
+# good to a few centimetres; a ground level held through a dropout is off by
+# what the ground rose or fell since; the EKF height drifts and does not
+# follow the terrain at all.
+_AGL_SIGMA_RANGEFINDER_M = 0.3
+_AGL_SIGMA_HELD_M = 1.0
+_AGL_SIGMA_EKF_M = 1.5
 # Proportional floor on the ground cue: pixel quantisation, lens distortion
 # and attitude error grow with range.
 _GROUND_SIGMA_FRAC = 0.05
@@ -75,13 +77,16 @@ _GROUND_SIGMA_FRAC = 0.05
 # changes from frame to frame, and the subject filter fuses each fix with
 # that (the height's part is the same in every frame: it scales the range
 # and the walk alike, and fused as noise it held a walker's speed 18 %
-# short a second into the track). Against a barometric height (the ground
+# short a second into the track). Against an EKF height (the ground
 # cue's error 1.5 m over the depression's tangent) the box carries most of
 # the weight (85 % at 10 m from 5 m up).
 _BOX_DETECTOR_FRAC = 0.08
 _BOX_PERSON_FRAC = 0.12
 _BOX_SIGMA_FRAC = math.hypot(_BOX_DETECTOR_FRAC, _BOX_PERSON_FRAC)
-_LIDAR_SIGMA_M = 0.05
+# A return off the subject is anywhere on a moving body and its clothes.
+_LIDAR_SIGMA_M = 0.3
+# The lowest beam that hits the subject rather than the ground around it, m.
+LIDAR_BODY_MIN_M = 0.3
 # A lidar return is accepted only within this fraction of the other cues.
 _LIDAR_GATE_FRAC = 0.25
 # Pixels a box edge must clear to count as not touching the frame edge.
@@ -92,9 +97,6 @@ _BEARING_SIGMA_RAD = 0.02
 # Cross-range floor, metres, so a subject almost under the vehicle still gets
 # a usable measurement covariance.
 _MIN_CROSS_SIGMA_M = 0.1
-
-AGL_RNG = "rng"
-AGL_BARO = "baro"
 
 CUE_GROUND = "ground"
 CUE_BOX_HEIGHT = "box_height"
@@ -132,15 +134,22 @@ class CameraIntrinsics:
 
 
 @dataclass(frozen=True)
-class CameraPose:
-    """Everything that orients the camera relative to local NED."""
+class CameraAttitude:
+    """Everything that orients the camera relative to local NED: the
+    vehicle's attitude, and the camera's pitch (negative looks down) and yaw
+    (clockwise seen from above).
+
+    The camera's angles are against the body, its yaw from the nose. While
+    ``stabilised`` they are against the horizon, the yaw from the vehicle's
+    heading, or from north with ``yaw_from_north``."""
 
     roll_rad: float
     pitch_rad: float
     yaw_rad: float
-    mount_pitch_deg: float = 0.0
-    gimbal_pitch_deg: float = 0.0
-    gimbal_yaw_deg: float = 0.0
+    camera_pitch_deg: float = 0.0
+    camera_yaw_deg: float = 0.0
+    stabilised: bool = False
+    yaw_from_north: bool = False
 
 
 @dataclass(frozen=True)
@@ -154,12 +163,16 @@ class TargetFix:
     bearing_rad: float
     depression_rad: float
     cues: tuple[RangeCue, ...]
-    agl_m: float
-    agl_source: str
+    agl_m: float | None
+    agl_source: str | None
     cross_sigma_m: float
     # The part of the range error that changes from frame to frame (what the
     # subject filter fuses each fix with); the whole when ``None``.
     range_noise_m: float | None = None
+
+    @property
+    def has_lidar(self) -> bool:
+        return any(c.kind == CUE_LIDAR for c in self.cues)
 
     def covariance(self) -> tuple[tuple[float, float], tuple[float, float]]:
         """2x2 north/east measurement covariance: the range sigma along the
@@ -242,80 +255,55 @@ def pixel_to_camera_ray(
     return _normalize3((x, y, 1.0))
 
 
-def _body_to_ned(cam: CameraPose) -> Mat3:
+def _body_to_ned(cam: CameraAttitude) -> Mat3:
     # R = Rz(yaw) Ry(pitch) Rx(roll), the ZYX aerospace convention.
     return _matmul(
         _rot_z(cam.yaw_rad), _matmul(_rot_y(cam.pitch_rad), _rot_x(cam.roll_rad))
     )
 
 
-def camera_ray_to_ned(
-    ray_cam: tuple[float, float, float], cam: CameraPose
-) -> tuple[float, float, float]:
-    """Rotate a camera-optical-frame ray into local NED.
+def _camera_to_ned(cam: CameraAttitude) -> Mat3:
+    """Camera (forward, right, down) to local NED. ``_rot_y(a)`` sends forward
+    to ``(cos a, 0, -sin a)``: a positive pitch looks up."""
+    yaw = math.radians(cam.camera_yaw_deg)
+    pitch = _rot_y(math.radians(cam.camera_pitch_deg))
+    if cam.stabilised:
+        heading = yaw if cam.yaw_from_north else cam.yaw_rad + yaw
+        return _matmul(_rot_z(heading), pitch)
+    return _matmul(_body_to_ned(cam), _matmul(_rot_z(yaw), pitch))
 
-    * Optical (x-right, y-down, z-forward) -> body FRD (x-fwd, y-right,
-      z-down).
-    * Mount + gimbal pitch (positive = boresight below the nose) and gimbal
-      yaw (positive = right of the nose) in the body frame. ``_rot_y(a)``
-      sends body +x to ``(cos a, 0, -sin a)``; a downward tilt must send +x
-      toward body-down (+z), so the pitch offset is negated.
-    * Body FRD -> NED via the vehicle attitude.
-    """
+
+def camera_ray_to_ned(
+    ray_cam: tuple[float, float, float], cam: CameraAttitude
+) -> tuple[float, float, float]:
+    """Rotate a camera-optical-frame ray (x-right, y-down, z-forward) into
+    local NED."""
     cx, cy, cz = ray_cam
-    body = (cz, cx, cy)
-    pitch_off = math.radians(cam.mount_pitch_deg + cam.gimbal_pitch_deg)
-    if pitch_off != 0.0:
-        body = _matvec(_rot_y(-pitch_off), body)
-    if cam.gimbal_yaw_deg != 0.0:
-        body = _matvec(_rot_z(math.radians(cam.gimbal_yaw_deg)), body)
-    return _matvec(_body_to_ned(cam), body)
+    return _matvec(_camera_to_ned(cam), (cz, cx, cy))
 
 
 def ned_to_pixel(
     vec_ned: tuple[float, float, float],
-    cam: CameraPose,
+    cam: CameraAttitude,
     intr: CameraIntrinsics,
 ) -> tuple[float, float] | None:
     """The inverse of :func:`camera_ray_to_ned` followed by the pinhole:
     the pixel a NED offset from the camera lands on, or ``None`` when the
     point is behind the lens."""
-    body = _matvec(_transpose(_body_to_ned(cam)), vec_ned)
-    if cam.gimbal_yaw_deg != 0.0:
-        body = _matvec(_rot_z(-math.radians(cam.gimbal_yaw_deg)), body)
-    pitch_off = math.radians(cam.mount_pitch_deg + cam.gimbal_pitch_deg)
-    if pitch_off != 0.0:
-        body = _matvec(_rot_y(pitch_off), body)
-    ox, oy, oz = body[1], body[2], body[0]
+    oz, ox, oy = _matvec(_transpose(_camera_to_ned(cam)), vec_ned)
     if oz <= 1e-6:
         return None
     return (intr.cx + intr.fx * ox / oz, intr.cy + intr.fy * oy / oz)
 
 
-def select_agl(
-    *,
-    rangefinder_usable: bool,
-    rangefinder_m: float,
-    roll_rad: float,
-    pitch_rad: float,
-    baro_agl_m: float,
-) -> tuple[float, str]:
-    """The height above ground the ground cue projects through, and where it
-    came from.
-
-    The downward rangefinder wins while it is current, inside its own valid
-    band (``rangefinder_usable``) and the vehicle is tilted less than 30
-    degrees; the beam then measures the slant to the ground, so it is
-    corrected by the tilt. Otherwise the barometric height is used.
-    """
-    tilt = math.acos(_clamp(math.cos(roll_rad) * math.cos(pitch_rad), -1.0, 1.0))
-    if rangefinder_usable and tilt < _MAX_RANGEFINDER_TILT_RAD:
-        return (rangefinder_m * math.cos(tilt), AGL_RNG)
-    return (baro_agl_m, AGL_BARO)
+def _agl_sigma_m(agl_source: str | None) -> float:
+    if agl_source == AGL_RANGEFINDER:
+        return _AGL_SIGMA_RANGEFINDER_M
+    return _AGL_SIGMA_HELD_M if agl_source == AGL_HELD else _AGL_SIGMA_EKF_M
 
 
 def ground_cue(
-    ray_ned: tuple[float, float, float], agl_m: float, agl_source: str
+    ray_ned: tuple[float, float, float], agl_m: float | None, agl_source: str | None
 ) -> RangeCue | None:
     """Horizontal range where the feet ray meets flat ground ``agl_m`` below.
 
@@ -324,12 +312,13 @@ def ground_cue(
     """
     down = ray_ned[2]
     horiz = math.hypot(ray_ned[0], ray_ned[1])
-    if agl_m <= 0.0 or down <= 1e-4:
+    if agl_m is None or agl_m <= 0.0 or down <= 1e-4:
         return None
     r = agl_m * horiz / down
     tan_dep = down / max(horiz, 1e-6)
-    agl_sigma = _AGL_SIGMA_RNG_M if agl_source == AGL_RNG else _AGL_SIGMA_BARO_M
-    return RangeCue(CUE_GROUND, r, _GROUND_SIGMA_FRAC * r + agl_sigma / tan_dep)
+    return RangeCue(
+        CUE_GROUND, r, _GROUND_SIGMA_FRAC * r + _agl_sigma_m(agl_source) / tan_dep
+    )
 
 
 def box_height_cue(
@@ -359,6 +348,32 @@ def box_height_cue(
     return RangeCue(CUE_BOX_HEIGHT, r, _BOX_SIGMA_FRAC * r, noise_m=_BOX_DETECTOR_FRAC * r)
 
 
+def lidar_cue(
+    scan: Scan,
+    cam: CameraAttitude,
+    bearing_rad: float,
+    agl_m: float | None,
+    other_range_m: float,
+) -> RangeCue | None:
+    """The horizontal range of the scan return at ``bearing_rad``, when it can
+    be the subject: within 25 % of ``other_range_m``, the range the other cues
+    give, and hit by a beam that is on the subject's body there. ``None``
+    without a height: the beam's is then not known."""
+    azimuth = bearing_rad - cam.yaw_rad
+    reach = lidar_range_at(scan, azimuth)
+    if reach is None or agl_m is None:
+        return None
+    # The scan turns with the vehicle: the beam climbs or dips with its lean.
+    beam = _matvec(_body_to_ned(cam), (math.cos(azimuth), math.sin(azimuth), 0.0))
+    r = reach * math.hypot(beam[0], beam[1])
+    height = agl_m - reach * beam[2]
+    if not LIDAR_BODY_MIN_M <= height <= SUBJECT_HEIGHT_M:
+        return None
+    if abs(r - other_range_m) > _LIDAR_GATE_FRAC * other_range_m:
+        return None
+    return RangeCue(CUE_LIDAR, r, _LIDAR_SIGMA_M)
+
+
 def measure_target(
     *,
     bbox_x: float,
@@ -368,9 +383,9 @@ def measure_target(
     frame_width: int,
     frame_height: int,
     horizontal_fov_deg: float,
-    cam: CameraPose,
-    agl_m: float,
-    agl_source: str,
+    cam: CameraAttitude,
+    agl_m: float | None,
+    agl_source: str | None,
     scan: Scan | None = None,
 ) -> TargetFix | None:
     """Resolve one subject box into a north/east offset from the vehicle.
@@ -404,10 +419,9 @@ def measure_target(
     if others is None:
         return None
     if scan is not None:
-        body_bearing = bearing - cam.yaw_rad
-        lr = lidar_range_at(scan, body_bearing)
-        if lr is not None and abs(lr - others[0]) <= _LIDAR_GATE_FRAC * others[0]:
-            cues.append(RangeCue(CUE_LIDAR, lr, _LIDAR_SIGMA_M))
+        beam = lidar_cue(scan, cam, bearing, agl_m, others[0])
+        if beam is not None:
+            cues.append(beam)
     fused = fuse(cues)
     assert fused is not None  # cues is non-empty here
     r, sigma = fused
@@ -432,7 +446,7 @@ def predict_bbox(
     offset_north_m: float,
     offset_east_m: float,
     agl_m: float,
-    cam: CameraPose,
+    cam: CameraAttitude,
     frame_width: int,
     frame_height: int,
     horizontal_fov_deg: float,
@@ -458,22 +472,21 @@ def predict_bbox(
 
 
 __all__ = [
-    "AGL_BARO",
-    "AGL_RNG",
     "CUE_BOX_HEIGHT",
     "CUE_GROUND",
     "CUE_LIDAR",
     "SUBJECT_HEIGHT_M",
+    "LIDAR_BODY_MIN_M",
+    "CameraAttitude",
     "CameraIntrinsics",
-    "CameraPose",
     "TargetFix",
     "bbox_feet",
     "box_height_cue",
     "camera_ray_to_ned",
     "ground_cue",
+    "lidar_cue",
     "measure_target",
     "ned_to_pixel",
     "pixel_to_camera_ray",
     "predict_bbox",
-    "select_agl",
 ]

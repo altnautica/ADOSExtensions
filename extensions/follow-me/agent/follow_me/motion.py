@@ -49,6 +49,20 @@ GOAL_STATUS_TOPIC = "flight.goal.status"
 
 # A refused lease is asked for again at most this often.
 LEASE_RETRY_S = 1.0
+# The pilot's refusals that end the follow rather than have it ask again: the
+# operator took the vehicle after switching the skill on, or no obstacle sensor
+# answers while avoidance is on, which only the operator can settle.
+OPERATOR_HOLD = "operator_hold"
+NO_OBSTACLE_DATA = "no_obstacle_data"
+ENDING_REFUSALS = frozenset({OPERATOR_HOLD, NO_OBSTACLE_DATA})
+# The pilot's refusal while another skill holds the lease, and the host's of a
+# goal under a lease this follow no longer holds.
+BUSY = "busy"
+NOT_HOLDER = "not_holder"
+# A goal the host has not answered within this is given up on, so the next one
+# still goes out well inside the pilot's 1 s without a goal.
+GOAL_TIMEOUT_S = 0.2
+GOAL_TIMEOUT = "goal_timeout"
 # Nudged values are written back to the per-drone config at most this often.
 NUDGE_WRITE_PERIOD_S = 1.0
 # Stick frames further apart than this are treated as a fresh start.
@@ -203,7 +217,12 @@ class Nudges:
             return
         self.last_write_s = now
         self.dirty = False
-        for key, value in list(self.values.items()):
+        for key in list(self.values):
+            # Read as it is now: a stick may have moved it, or the session
+            # ended, while the write before it was out.
+            if key not in self.values:
+                continue
+            value = self.values[key]
             if key == "follow_angle_deg" and isinstance(value, (int, float)):
                 value = wire_angle(float(value))
             elif isinstance(value, float):
@@ -233,11 +252,18 @@ def nudge_orbit_rate(rate_dps: float, direction: str, delta_dps: float) -> tuple
 
 
 __all__ = [
+    "BUSY",
+    "ENDING_REFUSALS",
     "GOAL_STATUS_TOPIC",
+    "GOAL_TIMEOUT",
+    "GOAL_TIMEOUT_S",
     "LEASE_RETRY_S",
     "LEASE_REVOKED_TOPIC",
     "NUDGE_WRITE_PERIOD_S",
     "Nudges",
+    "NOT_HOLDER",
+    "NO_OBSTACLE_DATA",
+    "OPERATOR_HOLD",
     "SKILL_ID",
     "STICKS_TOPIC",
     "lease_error_reason",

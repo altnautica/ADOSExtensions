@@ -27,7 +27,7 @@ class DetectionLease:
     def __init__(self, renew_s: float = RENEW_S, hold_s: float = HOLD_S) -> None:
         self._renew_s = renew_s
         self._hold_s = hold_s
-        # The camera the engine last granted a lease on, or None.
+        # The camera a lease was last asked for on and not refused, or None.
         self._held: str | None = None
         # The camera and time of the last request, so a refused request is
         # retried on the renewal period rather than on every loop tick.
@@ -37,7 +37,7 @@ class DetectionLease:
 
     @property
     def camera(self) -> str | None:
-        """The camera the lease is currently held on."""
+        """The camera the lease is asked for on, or held."""
         return self._held
 
     def _request(self, ctx: Any) -> Any:
@@ -47,12 +47,18 @@ class DetectionLease:
             ctx.log.info("follow_me_detection_lease_unsupported")
         return request
 
+    def due(self, camera: str | None, now: float) -> bool:
+        """Whether :meth:`update` has anything to request."""
+        if camera is None:
+            return self._held is not None
+        return camera != self._asked or (now - self._asked_at) >= self._renew_s
+
     async def update(self, ctx: Any, camera: str | None, now: float) -> None:
         """Hold the lease on ``camera`` (``None``: hold none) as of ``now``."""
         if camera is None:
             await self.release(ctx)
             return
-        if camera == self._asked and (now - self._asked_at) < self._renew_s:
+        if not self.due(camera, now):
             return
         request = self._request(ctx)
         if request is None:
@@ -61,6 +67,9 @@ class DetectionLease:
             await self.release(ctx)
         self._asked = camera
         self._asked_at = now
+        # Held from the request on: one cut short may have been granted, and
+        # is released all the same.
+        self._held = camera
         try:
             await request(camera, self._hold_s)
         except Exception as exc:  # noqa: BLE001
@@ -68,8 +77,6 @@ class DetectionLease:
             ctx.log.warning(
                 "follow_me_detection_lease_failed", camera=camera, error=str(exc)
             )
-            return
-        self._held = camera
 
     async def release(self, ctx: Any) -> None:
         """Release the held lease, if any."""

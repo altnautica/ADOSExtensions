@@ -20,11 +20,8 @@ from follow_me.state import (
 from follow_fakes import (
     _Ctx,
     _attitude,
-    _global_position,
     _heartbeat,
-    _mount_orientation,
     _local_position,
-    _distance_sensor,
     _make_plugin,
     _Tools,
 )
@@ -298,21 +295,12 @@ def test_mavlink_handlers_read_the_delivered_wire_frame() -> None:
     # to decode what it is given.
     plugin = _make_plugin(_Ctx())
     plugin._on_attitude(_attitude(0.1, -0.2, 1.5))
-    plugin._on_global_position(_global_position(12.5, 77.25, 18.0))
     plugin._on_local_position(_local_position(3.0, -4.0, -18.0, vn=1.0))
-    plugin._on_distance_sensor(_distance_sensor(17.5))
     assert plugin._pose.north_m == pytest.approx(3.0)
     assert plugin._pose.down_m == pytest.approx(-18.0)
     assert plugin._pose.vn_mps == pytest.approx(1.0)
-    assert plugin._rangefinder.distance_m == pytest.approx(17.5)
-    assert plugin._rangefinder.max_m == pytest.approx(12.0)
-    plugin._on_mount_orientation(_mount_orientation(-30.0, 10.0))
     plugin._on_heartbeat(_heartbeat(base_mode=0x81, custom_mode=4, autopilot=3))
     assert plugin._pose.yaw == pytest.approx(1.5)
-    assert plugin._pose.lat_deg == pytest.approx(12.5)
-    assert plugin._pose.lon_deg == pytest.approx(77.25)
-    assert plugin._pose.rel_alt_m == pytest.approx(18.0)
-    assert plugin._gimbal.pitch_deg == pytest.approx(30.0)
     assert plugin._fc.armed and plugin._fc.guided
 
 

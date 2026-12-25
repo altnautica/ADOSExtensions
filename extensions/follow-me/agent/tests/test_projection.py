@@ -1,19 +1,24 @@
-"""Projection tests: pinhole ray, feet ray, AGL source, range cues, fusion."""
+"""Projection tests: pinhole ray, feet ray, height sources, range cues, fusion."""
 
 from __future__ import annotations
 
+import dataclasses
 import math
 
+import pytest
+
 from follow_me import projection, ranging
-from follow_me.projection import CameraPose
+from follow_me.height import AGL_EKF, AGL_HELD, AGL_RANGEFINDER
+from follow_me.projection import CameraAttitude
 from follow_me.ranging import RangeCue, Scan
 
-_LEVEL = CameraPose(roll_rad=0.0, pitch_rad=0.0, yaw_rad=0.0)
+_LEVEL = CameraAttitude(roll_rad=0.0, pitch_rad=0.0, yaw_rad=0.0)
 
 
-def _cam(mount_pitch_deg: float = 0.0, yaw_rad: float = 0.0) -> CameraPose:
-    return CameraPose(
-        roll_rad=0.0, pitch_rad=0.0, yaw_rad=yaw_rad, mount_pitch_deg=mount_pitch_deg
+def _cam(down_deg: float = 0.0, pitch_rad: float = 0.0) -> CameraAttitude:
+    """A camera ``down_deg`` below the nose, heading north."""
+    return CameraAttitude(
+        roll_rad=0.0, pitch_rad=pitch_rad, yaw_rad=0.0, camera_pitch_deg=-down_deg
     )
 
 
@@ -36,15 +41,47 @@ def test_feet_is_the_box_bottom_centre() -> None:
 
 def test_ned_to_pixel_inverts_the_ray() -> None:
     intr = projection.CameraIntrinsics.from_fov(1280, 720, 87.0)
-    cam = CameraPose(
-        roll_rad=0.05, pitch_rad=-0.1, yaw_rad=1.0, mount_pitch_deg=15.0
+    fixed = CameraAttitude(
+        roll_rad=0.05, pitch_rad=-0.1, yaw_rad=1.0, camera_pitch_deg=-15.0, camera_yaw_deg=20.0
     )
-    ray = projection.camera_ray_to_ned(
-        projection.pixel_to_camera_ray(900.0, 500.0, intr), cam
+    for cam in (
+        fixed,
+        dataclasses.replace(fixed, stabilised=True),
+        dataclasses.replace(fixed, stabilised=True, yaw_from_north=True),
+    ):
+        ray = projection.camera_ray_to_ned(
+            projection.pixel_to_camera_ray(900.0, 500.0, intr), cam
+        )
+        px = projection.ned_to_pixel(tuple(10.0 * c for c in ray), cam, intr)  # type: ignore[arg-type]
+        assert px is not None
+        assert abs(px[0] - 900.0) < 1e-6 and abs(px[1] - 500.0) < 1e-6
+
+
+def _boresight(cam: CameraAttitude) -> tuple[float, float]:
+    """Bearing and depression of the middle of the frame, degrees."""
+    n, e, d = projection.camera_ray_to_ned((0.0, 0.0, 1.0), cam)
+    return math.degrees(math.atan2(e, n)), math.degrees(math.atan2(d, math.hypot(n, e)))
+
+
+def test_a_stabilised_camera_does_not_lean_with_the_vehicle() -> None:
+    # The vehicle heads 30° and leans 12° forward; the camera looks 20° down
+    # and 40° right.
+    cam = CameraAttitude(
+        roll_rad=0.1,
+        pitch_rad=math.radians(-12.0),
+        yaw_rad=math.radians(30.0),
+        camera_pitch_deg=-20.0,
+        camera_yaw_deg=40.0,
+        stabilised=True,
     )
-    px = projection.ned_to_pixel(tuple(10.0 * c for c in ray), cam, intr)  # type: ignore[arg-type]
-    assert px is not None
-    assert abs(px[0] - 900.0) < 1e-6 and abs(px[1] - 500.0) < 1e-6
+    assert _boresight(cam) == pytest.approx((70.0, 20.0))
+    # The same angle given from north has no heading to add.
+    assert _boresight(dataclasses.replace(cam, yaw_from_north=True)) == pytest.approx((40.0, 20.0))
+    # Fixed to the airframe, straight ahead: it leans with the vehicle.
+    fixed = CameraAttitude(
+        roll_rad=0.0, pitch_rad=math.radians(-12.0), yaw_rad=math.radians(30.0), camera_pitch_deg=-20.0
+    )
+    assert _boresight(fixed) == pytest.approx((30.0, 32.0))
 
 
 def test_flat_ground_feet_ray_gives_the_ground_range() -> None:
@@ -54,7 +91,7 @@ def test_flat_ground_feet_ray_gives_the_ground_range() -> None:
     fix = projection.measure_target(
         bbox_x=x, bbox_y=y, bbox_w=w, bbox_h=h,
         frame_width=640, frame_height=480, horizontal_fov_deg=70.0,
-        cam=_cam(45.0), agl_m=10.0, agl_source=projection.AGL_RNG,
+        cam=_cam(45.0), agl_m=10.0, agl_source=AGL_RANGEFINDER,
     )
     assert fix is not None
     ground = next(c for c in fix.cues if c.kind == projection.CUE_GROUND)
@@ -71,7 +108,7 @@ def test_feet_not_centre_is_projected() -> None:
     fix = projection.measure_target(
         bbox_x=x, bbox_y=y, bbox_w=w, bbox_h=h,
         frame_width=640, frame_height=480, horizontal_fov_deg=70.0,
-        cam=_cam(45.0), agl_m=10.0, agl_source=projection.AGL_RNG,
+        cam=_cam(45.0), agl_m=10.0, agl_source=AGL_RANGEFINDER,
     )
     assert fix is not None
     ground = next(c for c in fix.cues if c.kind == projection.CUE_GROUND)
@@ -81,40 +118,23 @@ def test_feet_not_centre_is_projected() -> None:
         ),
         _cam(45.0),
     )
-    centre = projection.ground_cue(centre_ray, 10.0, projection.AGL_RNG)
+    centre = projection.ground_cue(centre_ray, 10.0, AGL_RANGEFINDER)
     assert centre is not None and centre.range_m > ground.range_m
 
 
-def test_sloped_ground_uses_the_rangefinder_height() -> None:
-    # Over a slope the take-off height is wrong; the rangefinder height is the
-    # one the ground cue must project through, and it is trusted more.
-    agl, src = projection.select_agl(
-        rangefinder_usable=True, rangefinder_m=6.0,
-        roll_rad=0.0, pitch_rad=0.0, baro_agl_m=14.0,
-    )
-    assert (agl, src) == (6.0, projection.AGL_RNG)
+def test_the_ground_cue_trusts_a_height_by_its_source() -> None:
     ray = projection.camera_ray_to_ned((0.0, 0.0, 1.0), _cam(30.0))
-    rng = projection.ground_cue(ray, 6.0, projection.AGL_RNG)
-    baro = projection.ground_cue(ray, 6.0, projection.AGL_BARO)
-    assert rng is not None and baro is not None
-    assert abs(rng.range_m - 6.0 / math.tan(math.radians(30.0))) < 1e-6
-    assert baro.sigma_m > rng.sigma_m
-
-
-def test_agl_falls_back_to_baro_when_tilted_or_unusable() -> None:
-    assert projection.select_agl(
-        rangefinder_usable=False, rangefinder_m=6.0,
-        roll_rad=0.0, pitch_rad=0.0, baro_agl_m=9.0,
-    ) == (9.0, projection.AGL_BARO)
-    assert projection.select_agl(
-        rangefinder_usable=True, rangefinder_m=6.0,
-        roll_rad=math.radians(35.0), pitch_rad=0.0, baro_agl_m=9.0,
-    ) == (9.0, projection.AGL_BARO)
-    agl, src = projection.select_agl(
-        rangefinder_usable=True, rangefinder_m=6.0,
-        roll_rad=math.radians(20.0), pitch_rad=0.0, baro_agl_m=9.0,
-    )
-    assert src == projection.AGL_RNG and abs(agl - 6.0 * math.cos(math.radians(20.0))) < 1e-9
+    cues = [
+        projection.ground_cue(ray, 6.0, source)
+        for source in (AGL_RANGEFINDER, AGL_HELD, AGL_EKF)
+    ]
+    for cue in cues:
+        assert cue is not None
+        assert abs(cue.range_m - 6.0 / math.tan(math.radians(30.0))) < 1e-6
+    read, held, ekf = (cue.sigma_m for cue in cues if cue is not None)
+    assert read < held < ekf
+    # An unknown height ranges nothing.
+    assert projection.ground_cue(ray, None, None) is None
 
 
 def test_box_height_cue_skips_a_clipped_box() -> None:
@@ -148,21 +168,45 @@ def _scan_with(bearing_deg: float, r: float) -> Scan:
     return Scan(0.0, math.radians(1.0), tuple(ranges))
 
 
-def test_lidar_cue_is_used_only_when_it_agrees() -> None:
-    x, y, w, h = _box_for_feet(320.0, 240.0)
-    kwargs = dict(
-        bbox_x=x, bbox_y=y, bbox_w=w, bbox_h=h,
-        frame_width=640, frame_height=480, horizontal_fov_deg=70.0,
-        cam=_cam(45.0), agl_m=10.0, agl_source=projection.AGL_RNG,
+def _fix_with_scan(reach_m: float | None, *, lean_deg: float) -> projection.TargetFix:
+    """The fix of a subject 6 m north of a vehicle 4 m up leaning
+    ``lean_deg`` toward it, with a scan return ``reach_m`` along the beam."""
+    cam = _cam(15.0, pitch_rad=math.radians(-lean_deg))
+    box = projection.predict_bbox(
+        offset_north_m=6.0, offset_east_m=0.0, agl_m=4.0, cam=cam,
+        frame_width=640, frame_height=480, horizontal_fov_deg=87.0,
     )
-    agree = projection.measure_target(**kwargs, scan=_scan_with(0.0, 10.3))
-    assert agree is not None
-    assert any(c.kind == projection.CUE_LIDAR for c in agree.cues)
-    # The 5 cm lidar sigma dominates the fused range.
-    assert abs(agree.range_m - 10.3) < 0.05
-    behind = projection.measure_target(**kwargs, scan=_scan_with(0.0, 30.0))
-    assert behind is not None
-    assert not any(c.kind == projection.CUE_LIDAR for c in behind.cues)
+    assert box is not None
+    x, y, w, h = box
+    fix = projection.measure_target(
+        bbox_x=x, bbox_y=y, bbox_w=w, bbox_h=h,
+        frame_width=640, frame_height=480, horizontal_fov_deg=87.0,
+        cam=cam, agl_m=4.0, agl_source=AGL_RANGEFINDER,
+        scan=None if reach_m is None else _scan_with(0.0, reach_m),
+    )
+    assert fix is not None
+    return fix
+
+
+def test_a_lidar_return_counts_only_where_the_beam_is_on_the_subject() -> None:
+    # Level, the beam passes 4 m up, over anyone: a return at the subject's
+    # range is a trunk beside it.
+    assert not _fix_with_scan(6.0, lean_deg=0.0).has_lidar
+    # Leaning 28° the beam is 0.8 m up at 6 m: on the body.
+    on_body = 6.0 / math.cos(math.radians(28.0))
+    hit = _fix_with_scan(on_body, lean_deg=28.0)
+    cue = next(c for c in hit.cues if c.kind == projection.CUE_LIDAR)
+    assert cue.range_m == pytest.approx(6.0)
+    assert cue.sigma_m == pytest.approx(0.3)
+    # Leaning 33° it is in the ground there (0.1 m up).
+    assert not _fix_with_scan(6.0 / math.cos(math.radians(33.0)), lean_deg=33.0).has_lidar
+    # On the body's height but a third too far: what stands behind.
+    assert not _fix_with_scan(on_body * 1.3, lean_deg=18.0).has_lidar
+
+
+def test_a_lidar_return_needs_a_height() -> None:
+    cam = _cam(15.0, pitch_rad=math.radians(-28.0))
+    assert projection.lidar_cue(_scan_with(0.0, 6.8), cam, 0.0, None, 6.0) is None
 
 
 def test_lidar_bin_is_body_relative() -> None:
@@ -179,7 +223,7 @@ def test_no_cue_returns_none() -> None:
     fix = projection.measure_target(
         bbox_x=300, bbox_y=0, bbox_w=40, bbox_h=100,
         frame_width=640, frame_height=480, horizontal_fov_deg=70.0,
-        cam=_LEVEL, agl_m=0.0, agl_source=projection.AGL_BARO,
+        cam=_LEVEL, agl_m=0.0, agl_source=AGL_EKF,
     )
     assert fix is None
 
@@ -195,7 +239,7 @@ def test_predicted_box_round_trips_a_subject() -> None:
     fix = projection.measure_target(
         bbox_x=x, bbox_y=y, bbox_w=w, bbox_h=h,
         frame_width=640, frame_height=480, horizontal_fov_deg=70.0,
-        cam=cam, agl_m=4.0, agl_source=projection.AGL_RNG,
+        cam=cam, agl_m=4.0, agl_source=AGL_RANGEFINDER,
     )
     assert fix is not None
     ground = next(c for c in fix.cues if c.kind == projection.CUE_GROUND)

@@ -9,27 +9,29 @@ follow goal jumps with it, and the drone pitches again: the follow pulses.
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from ados.sdk.vision import BoundingBox
 from follow_fakes import (
+    FRONT,
     _attitude,
     _Ctx,
-    _global_position,
     _install_clock,
     _local_position,
     _make_plugin,
+    _pilot_height,
 )
 
-from follow_me.camera import CameraGeometry
+from follow_me.camera import FollowCamera, follow_camera
 from follow_me.fc_state import Pose
-from follow_me.loop import Sighting
+from follow_me.sighting import Sighting
 from follow_me.state import FollowConfig
 
 # The bench's front camera: 87° wide, 15° below the nose, 1280x720.
 _CFG = FollowConfig()
-_GEOM = CameraGeometry(hfov_deg=87.0, mount_pitch_deg=-15.0)
+_CAM: FollowCamera = follow_camera(SimpleNamespace(camera_pose=FRONT), None)
 _W, _H = 1280, 720
 # A walker 8 m ahead of a drone 2.5 m up: feet 2.4° below the optical axis.
 _WALKER = BoundingBox(x=615.0, y=250.0, width=55.0, height=138.0)
@@ -39,7 +41,7 @@ def _follow_pose(plugin: Any) -> None:
     """Level, 2.5 m above the ground, as the follow flights fly."""
     plugin._on_attitude(_attitude(0.0, 0.0, 0.0))
     plugin._on_local_position(_local_position(0.0, 0.0, -2.5))
-    plugin._on_global_position(_global_position(12.0, 77.0, 2.5))
+    _pilot_height(plugin, 2.5)
 
 
 def test_the_pose_interpolates_its_attitude_history() -> None:
@@ -85,14 +87,14 @@ def test_a_box_is_projected_through_the_attitude_at_its_exposure(
     clock.advance(0.05)
     plugin._on_attitude(_attitude(0.0, 0.0, 0.0))
     exposed = clock.now
-    level = plugin._measure_box(_CFG, clock.now, _WALKER, _W, _H, _GEOM)
+    level = plugin._measure_box(clock.now, _WALKER, _W, _H, _CAM)
     assert level is not None
     # The batch with that frame's box arrives 0.4 s later; the nose went
     # 0.2 rad (11.5°) down meanwhile.
     _pitch_down(plugin, clock, 0.4, 0.2)
-    stale = plugin._measure_box(_CFG, clock.now, _WALKER, _W, _H, _GEOM)
+    stale = plugin._measure_box(clock.now, _WALKER, _W, _H, _CAM)
     at_exposure = plugin._measure_box(
-        _CFG, clock.now, _WALKER, _W, _H, _GEOM, plugin._exposure_s(int(exposed * 1000), None)
+        clock.now, _WALKER, _W, _H, _CAM, plugin._exposure_s(int(exposed * 1000), None)
     )
     assert stale is not None and at_exposure is not None
     assert at_exposure.offset_north_m == pytest.approx(level.offset_north_m, abs=1e-6)
@@ -115,7 +117,7 @@ def test_a_sighting_is_measured_at_its_frames_exposure(monkeypatch: Any) -> None
     _follow_pose(plugin)
     clock.advance(0.05)
     plugin._on_attitude(_attitude(0.0, 0.0, 0.0))
-    level = plugin._measure_box(_CFG, clock.now, _WALKER, _W, _H, _GEOM)
+    level = plugin._measure_box(clock.now, _WALKER, _W, _H, _CAM)
     assert level is not None
     ts_ms = int(clock.now * 1000.0)
     _pitch_down(plugin, clock, 0.4, 0.2)
@@ -129,8 +131,9 @@ def test_a_sighting_is_measured_at_its_frames_exposure(monkeypatch: Any) -> None
         confidence=0.9,
         class_label="person",
         embedding=None,
+        camera=_CAM,
     )
-    plugin._measure_sighting(_CFG, clock.now, _WALKER)
+    plugin._measure_sighting(clock.now, _WALKER)
     fix = plugin._last_fix
     assert fix is not None
     assert fix.range_m == pytest.approx(level.range_m, abs=1e-3)

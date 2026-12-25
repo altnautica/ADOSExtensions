@@ -107,9 +107,10 @@ async def _fixes(
         if gps_fix is not None:
             plugin._on_gps_raw(_gps_raw(gps_fix))
         plugin._subject_motion.record(t, n0 + speed * (t - t0), 0.0, 8.0 + opening * (t - t0))
-        await plugin._publish_state(
+        plugin._publish_state(
             plugin._cfg, now=t, active=True, phase=PHASE_FOLLOWING, commanding=True
         )
+        await plugin._background.settle()
 
 
 @pytest.mark.asyncio

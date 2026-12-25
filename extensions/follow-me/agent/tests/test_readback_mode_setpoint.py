@@ -12,6 +12,7 @@ from ados.sdk.vision import Detection, DetectionBatch
 
 from follow_me.state import LOCK_LOCKED
 from follow_fakes import (
+    FRONT,
     _Ctx,
     _arm_guided,
     _bbox_center_frame,
@@ -19,6 +20,7 @@ from follow_fakes import (
     _make_plugin,
     _seed_lock,
     _state_events,
+    tick,
 )
 
 
@@ -40,7 +42,7 @@ async def _commanding_state(mode: str) -> dict:
     _level_pose(plugin)
     _arm_guided(plugin)
     _seed_lock(plugin, track_id=7, lock_state=LOCK_LOCKED)
-    await plugin._tick()
+    await tick(plugin)
     state = _state_events(ctx)[-1]
     assert state["commanding"] is True
     return state
@@ -70,6 +72,7 @@ async def test_the_read_back_carries_the_followed_box_prediction_and_frame() -> 
     plugin._on_batch(
         DetectionBatch(
             model_id="coco-person",
+            camera_pose=FRONT,
             camera_id="uvc-0",
             frame_id=1,
             ts_ms=1234,
@@ -86,7 +89,7 @@ async def test_the_read_back_carries_the_followed_box_prediction_and_frame() -> 
             ],
         )
     )
-    await plugin._tick()
+    await tick(plugin)
     state = _state_events(ctx)[-1]
     assert state["frame"] == "fc_local_ned"
     box = state["target_bbox"]

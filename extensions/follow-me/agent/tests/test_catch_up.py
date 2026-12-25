@@ -21,7 +21,8 @@ import pytest
 from follow_sim import NORMAL, SPORT, Flight, Profile, fly, percentile
 
 from follow_me import projection
-from follow_me.loop import fix_covariance
+from follow_me.height import AGL_RANGEFINDER
+from follow_me.sighting import fix_covariance
 from follow_me.projection import CameraIntrinsics, TargetFix
 from follow_me.target_filter import TargetFilter
 
@@ -67,7 +68,7 @@ def _box_fix(rnd: random.Random, r: float, height: float) -> TargetFix:
         depression_rad=depression,
         cues=(cue,),
         agl_m=height,
-        agl_source=projection.AGL_RNG,
+        agl_source=AGL_RANGEFINDER,
         cross_sigma_m=0.2,
     )
 

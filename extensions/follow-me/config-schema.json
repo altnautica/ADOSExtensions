@@ -21,7 +21,7 @@
     "follow_height_m": {
       "type": "number",
       "title": "Follow height (m)",
-      "description": "Height above the ground the drone holds while following: the downward rangefinder when it is valid, else the barometric height above the take-off point. At least 3.4 m (a 2 m subject, the rotors' 0.4 m reach and 1 m between them): a lower setting is held at 3.4 m.",
+      "description": "Height above the ground the drone holds while following: the downward rangefinder while it reads, the ground level it last read through a dropout, else the height above the take-off point. At least 3.4 m (a 2 m subject, the rotors' 0.4 m reach and 1 m between them): a lower setting is held at 3.4 m.",
       "default": 4,
       "minimum": 3.4,
       "maximum": 20
@@ -29,7 +29,7 @@
     "gimbal_point": {
       "type": "boolean",
       "title": "Point gimbal at subject",
-      "description": "When a gimbal is present, point it at the subject. Ignored gracefully when no gimbal component is found.",
+      "description": "Point the gimbal that carries the camera at the subject, while it reports its angle. No effect on a fixed camera.",
       "default": true
     },
     "designate_camera": {
@@ -41,21 +41,21 @@
     "camera_hfov_deg": {
       "type": "number",
       "title": "Camera horizontal field of view (deg)",
-      "description": "Horizontal field of view of the designate camera, used by the image-to-ground projection when the agent does not report the camera's geometry. Unset uses the built-in 87 degree reference camera.",
+      "description": "Horizontal field of view of the designate camera, zoomed out, used where the camera roster does not give it. With neither, the camera is not calibrated and the follow does not fly.",
       "minimum": 30,
       "maximum": 160
     },
     "mount_pitch_deg": {
       "type": "number",
       "title": "Camera mount pitch (deg)",
-      "description": "Fixed downward tilt of the designate camera below the horizon, used by the image-to-ground projection when the agent does not report the camera's geometry; 90 is straight down. Unset uses the built-in reference camera's 15 degrees.",
+      "description": "Fixed downward tilt of the designate camera below the horizon, used where the camera roster does not give it; 90 is straight down. With neither, the camera is not calibrated and the follow does not fly.",
       "minimum": 0,
       "maximum": 90
     },
     "reacquire_mode": {
       "type": "string",
       "title": "Re-acquire mode",
-      "description": "What happens when the lock on the subject is lost. strict: hold at a latched point and wait for the operator. smart: predict where the subject went, fly to a vantage point the pilot chooses and search within search_budget_s, and designate a person matching the subject's appearance and predicted position, announcing it on follow.reacquired.",
+      "description": "What happens when the lock on the subject is lost. strict: hold at a latched point and wait for the operator. smart: predict where the subject went, fly to a vantage point the pilot chooses and search within search_budget_s, and designate a person matching the subject's appearance and predicted position in several frames in a row, announcing it on follow.reacquired. With only colours to compare, a match found more than 3 s after the loss waits for the operator to confirm.",
       "enum": ["strict", "smart"],
       "default": "smart"
     },
@@ -106,7 +106,7 @@
     "reacquire_min_similarity": {
       "type": "number",
       "title": "Re-acquire minimum similarity",
-      "description": "Appearance similarity (cosine, 0-1) a candidate needs to the subject's stored embedding to be re-acquired.",
+      "description": "Appearance similarity (cosine, 0-1) a candidate needs to the subject's stored embedding to be re-acquired. Up to 0.1 more is asked for the longer the subject has been lost.",
       "default": 0.75,
       "minimum": 0.5,
       "maximum": 0.99
@@ -114,7 +114,7 @@
     "max_speed_mps": {
       "type": "number",
       "title": "Maximum speed (m/s)",
-      "description": "The follow's speed limit. The operator may raise it to 10 m/s.",
+      "description": "The follow's speed limit. The operator may raise it to 10 m/s; tracking is tuned to a person moving at up to 5 m/s.",
       "default": 6,
       "minimum": 0.5,
       "maximum": 10

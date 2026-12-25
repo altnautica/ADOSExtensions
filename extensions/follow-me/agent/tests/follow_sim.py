@@ -46,15 +46,16 @@ from typing import Any
 
 from ados.sdk.vision import BoundingBox, Detection, DetectionBatch
 from follow_fakes import (
+    FRONT,
     _arm_guided,
     _attitude,
     _Ctx,
-    _distance_sensor,
-    _global_position,
     _install_clock,
     _local_position,
     _make_plugin,
+    _pilot_height,
     _state_events,
+    tick,
 )
 
 from follow_me import projection
@@ -491,8 +492,7 @@ async def fly(
         plugin._on_local_position(
             _local_position(pilot.pos[0], pilot.pos[1], -pilot.z, pilot.vel[0], pilot.vel[1])
         )
-        plugin._on_global_position(_global_position(12.0, 77.0, pilot.z))
-        plugin._on_distance_sensor(_distance_sensor(pilot.z))
+        _pilot_height(plugin, pilot.z)
         _arm_guided(plugin)
         here = subject(t)
         if t + 1e-9 >= next_fix:
@@ -510,6 +510,7 @@ async def fly(
             plugin._on_batch(
                 DetectionBatch(
                     model_id="coco-person",
+                    camera_pose=FRONT,
                     camera_id="uvc-0",
                     frame_id=frame,
                     ts_ms=0,
@@ -528,7 +529,7 @@ async def fly(
                     ],
                 )
             )
-        await plugin._tick()
+        await tick(plugin)
         goal = ctx.flight.setpoints[-1] if len(ctx.flight.setpoints) > sent else None
         sent = len(ctx.flight.setpoints)
         lagged.append(goal)

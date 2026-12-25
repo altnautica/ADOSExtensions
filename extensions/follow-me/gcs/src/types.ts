@@ -8,6 +8,8 @@
  * @license GPL-3.0-or-later
  */
 
+import { normalizeHoldReason, type HoldReason } from "./hold-reasons";
+
 /** Lock state words shared with the agent + vision contract. */
 export type LockState = "locked" | "uncertain" | "lost";
 
@@ -67,14 +69,16 @@ export interface SearchArea {
   headingDeg: number;
 }
 
-/** Where the height above ground came from: the downward rangefinder or the
- * barometric height. */
-export type AglSource = "rng" | "baro";
+/** Where the pilot's height above ground came from: read by the downward
+ * rangefinder now, the ground level its last reading gave held through a
+ * dropout, or the EKF height above the take-off point. */
+export type AglSource = "rangefinder" | "held" | "ekf";
+const AGL_SOURCES: readonly AglSource[] = ["rangefinder", "held", "ekf"];
 
 /** Where the follow camera geometry came from: the camera roster carried on
- * the detection batches, the operator's settings (an agent that does not
- * report the roster), or the built-in reference camera. */
-export type CameraGeometrySource = "roster" | "settings" | "default";
+ * the detection batches, or the operator's settings (an agent that does not
+ * report the roster). With neither there is none, and the follow holds. */
+export type CameraGeometrySource = "roster" | "settings";
 
 export type RangeCueKind = "ground" | "box_height" | "lidar";
 
@@ -85,65 +89,9 @@ export interface RangeCue {
   sigmaM: number;
 }
 
-/**
- * Why the loop is not commanding, as published by the agent.
- *
- * `commanding: false` alone cannot be read: a disarmed flight controller is
- * a normal pre-flight state, while telemetry that stopped arriving mid-follow
- * is a fault, and both look identical without this. `pose-stale` and
- * `fc-stale` are the fault readings.
- */
-export type HoldReason =
-  | "inactive"
-  | "no-lock"
-  | "lock-uncertain"
-  | "awaiting-operator"
-  | "search-exhausted"
-  | "predictive-search-off"
-  | "pose-stale"
-  | "fc-stale"
-  | "fc-disarmed"
-  | "no-range"
-  | "lease-busy"
-  | "lease-refused"
-  | "camera-lost";
-
-const HOLD_REASONS: readonly HoldReason[] = [
-  "inactive",
-  "no-lock",
-  "lock-uncertain",
-  "awaiting-operator",
-  "search-exhausted",
-  "predictive-search-off",
-  "pose-stale",
-  "fc-stale",
-  "fc-disarmed",
-  "no-range",
-  "lease-busy",
-  "lease-refused",
-  "camera-lost",
-];
-
 /** Follow at a distance and an angle, or orbit the subject. */
 export type FollowMode = "follow" | "orbit";
 export type OrbitDirection = "cw" | "ccw";
-
-/** Hold reasons that mean an input the follow depends on stopped arriving,
- * rather than a normal not-flying-yet state. */
-const STALE_HOLD_REASONS: readonly HoldReason[] = ["pose-stale", "fc-stale"];
-
-/** Whether a hold reason represents a telemetry fault worth flagging. */
-export function isStaleHold(reason: HoldReason | null): boolean {
-  return reason != null && STALE_HOLD_REASONS.includes(reason);
-}
-
-/** The locale key for a hold reason label. */
-export function holdReasonLabelKey(reason: HoldReason): string {
-  const camel = reason.replace(/-([a-z])/g, (_m, c: string) =>
-    c.toUpperCase(),
-  );
-  return `hold.${camel}`;
-}
 
 /** The topic the agent publishes its follow read-back on (must equal the
  * manifest skill state.topic). */
@@ -229,13 +177,18 @@ export interface FollowState {
   /** The follow camera's mount pitch in use, degrees, negative below the
    * nose (the camera roster's sign). */
   cameraMountPitchDeg?: number | null;
-  /** Where that geometry came from: the camera roster, the settings or the
-   * built-in default. */
+  /** Where that geometry came from; null when the camera has none set. */
   cameraGeometrySource?: CameraGeometrySource | null;
   /** The subject has been faster than the follow's speed limit for 2 s. */
   outpaced: boolean;
   /** The speed limit the subject's speed is compared with, m/s. */
   speedLimitMps: number | null;
+  /** The pilot's or the host's own refusal code while the lease or a goal is
+   * refused, else null. */
+  refusal: string | null;
+  /** The likely match the follow asks the operator to confirm
+   * (`confirm-subject`), else null. */
+  candidateTrackId: number | null;
 }
 
 /** The agent emits snake_case keys; normalize to the camelCase shape. */
@@ -256,6 +209,8 @@ export interface RawFollowState {
   height_raised?: boolean;
   height_reason?: string | null;
   subject_source?: string | null;
+  refusal?: string | null;
+  candidate_track_id?: number | null;
   standoff_min_m?: number | null;
   standoff_raised?: boolean;
   standoff_reason?: string | null;
@@ -355,6 +310,8 @@ export const EMPTY_FOLLOW_STATE: FollowState = {
   cameraGeometrySource: null,
   outpaced: false,
   speedLimitMps: null,
+  refusal: null,
+  candidateTrackId: null,
 };
 
 /** Map the agent's snake_case read-back onto the camelCase FollowState. */
@@ -373,10 +330,7 @@ export function normalizeFollowState(raw: RawFollowState | null): FollowState {
     rangeCues: normalizeCues(raw.range_cues),
     targetSpeedMps: num(raw.target_speed_mps),
     aglM: num(raw.agl_m),
-    aglSource:
-      raw.agl_source === "rng" || raw.agl_source === "baro"
-        ? raw.agl_source
-        : null,
+    aglSource: AGL_SOURCES.find((s) => s === raw.agl_source) ?? null,
     distanceSetpointM: num(raw.distance_setpoint_m),
     heightSetpointM: num(raw.height_setpoint_m),
     heightRaised: raw.height_raised === true,
@@ -427,13 +381,13 @@ export function normalizeFollowState(raw: RawFollowState | null): FollowState {
     cameraHfovDeg: num(raw.camera_hfov_deg),
     cameraMountPitchDeg: num(raw.camera_mount_pitch_deg),
     cameraGeometrySource:
-      raw.camera_geometry_source === "roster" ||
-      raw.camera_geometry_source === "settings" ||
-      raw.camera_geometry_source === "default"
+      raw.camera_geometry_source === "roster" || raw.camera_geometry_source === "settings"
         ? raw.camera_geometry_source
         : null,
     outpaced: raw.outpaced === true,
     speedLimitMps: num(raw.speed_limit_mps),
+    refusal: typeof raw.refusal === "string" && raw.refusal ? raw.refusal : null,
+    candidateTrackId: num(raw.candidate_track_id),
   };
 }
 
@@ -445,31 +399,6 @@ export function normalizeFollowMode(v: unknown): FollowMode {
 /** Anything but exactly "ccw" is clockwise (the agent's rule). */
 export function normalizeOrbitDirection(v: unknown): OrbitDirection {
   return v === "ccw" ? "ccw" : "cw";
-}
-
-/** "Follow 180° · 8 m" or "Orbit 8 m · 10°/s · Clockwise", built from the
- * locale so the mode and direction words are translated. */
-export function modeSummary(
-  f: FollowState,
-  distanceM: number | null,
-  t: (key: string, params?: Record<string, string | number>) => string,
-): string {
-  const mode = t(`follow_mode.${f.followMode}`);
-  if (f.followMode === "orbit") {
-    return t("mode.orbitSummary", {
-      mode,
-      radius: t("unit.m", { value: f.orbitRadiusM }),
-      rate: t("unit.dps", { value: f.orbitRateDps }),
-      direction: t(`orbit_direction.${f.orbitDirection}`),
-    });
-  }
-  const angle = t("unit.deg", { value: Math.round(f.followAngleDeg) });
-  if (distanceM == null) return t("mode.followSummaryNoDistance", { mode, angle });
-  return t("mode.followSummary", {
-    mode,
-    angle,
-    distance: t("unit.m", { value: distanceM }),
-  });
 }
 
 /** Strict unless the value is exactly "smart": an unknown mode must never
@@ -557,11 +486,4 @@ function normalizeCues(v: RawFollowState["range_cues"]): RangeCue[] {
 function normalizeLockState(v: unknown): LockState | null {
   if (v === "locked" || v === "uncertain" || v === "lost") return v;
   return null;
-}
-
-function normalizeHoldReason(v: unknown): HoldReason | null {
-  // An unrecognized reason is dropped rather than rendered raw: a key the
-  // locale has no label for would surface as an untranslated token, and a
-  // wrong-looking label is worse than none on a status surface.
-  return HOLD_REASONS.includes(v as HoldReason) ? (v as HoldReason) : null;
 }

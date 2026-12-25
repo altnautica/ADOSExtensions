@@ -13,10 +13,10 @@ import enLocale from "../../locales/en.json";
 import {
   EMPTY_FOLLOW_STATE,
   FOLLOW_STATE_TOPIC,
-  modeSummary,
   normalizeFollowState,
   type FollowState,
 } from "../src/types";
+import { modeSummary } from "../src/words";
 
 afterEach(() => {
   cleanup();

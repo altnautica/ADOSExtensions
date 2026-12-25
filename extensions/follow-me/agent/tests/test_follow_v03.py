@@ -13,34 +13,39 @@ import pytest
 from ados.sdk.vision import BoundingBox, Detection, DetectionBatch
 
 import follow_me
+from follow_me.reacquire import CONFIRM_BATCHES
 from follow_me.state import (
     FOLLOW_LOST_TOPIC,
     FOLLOW_REACQUIRED_TOPIC,
     HOLD_AWAIT_OPERATOR,
+    HOLD_HEIGHT_UNKNOWN,
     LOCK_LOCKED,
     LOCK_LOST,
     PHASE_AWAIT_OPERATOR,
     PHASE_FOLLOWING,
+    PHASE_HOLDING,
     PHASE_PREDICTING,
     FollowConfig,
 )
 from follow_fakes import (
+    FRONT,
     _Ctx,
-    _distance_sensor,
     _events,
     _level_pose,
     _arm_guided,
     _bbox_center_frame,
     _make_plugin,
+    _pilot_height,
     _Clock,
     _install_clock,
     _state_events,
     _telemetry_config,
+    tick,
 )
 
 
 # ---------------------------------------------------------------------------
-# Local-frame setpoints, holds, rangefinder, rates and latency.
+# Local-frame setpoints, holds, height above ground, rates and latency.
 # ---------------------------------------------------------------------------
 
 _EMB = [1.0, 0.0, 0.0, 0.0]
@@ -79,6 +84,7 @@ def _feed(plugin: follow_me.FollowMePlugin, *dets: Detection, ts_ms: int = 0) ->
     plugin._on_batch(
         DetectionBatch(
             model_id="coco-person",
+            camera_pose=FRONT,
             camera_id="uvc-0",
             frame_id=1,
             ts_ms=ts_ms,
@@ -104,8 +110,17 @@ async def _follow_one(
         _person(track_id=track_id, lock_state=LOCK_LOCKED, embedding=_EMB),
         ts_ms=int(clock.now * 1000) - 80,
     )
-    await plugin._tick()
+    await tick(plugin)
 
+
+async def _match(plugin: follow_me.FollowMePlugin, clock: _Clock, *, track_id: int = 30, **person: Any) -> None:
+    """The lost subject back in view as another track, for as many batches as
+    a match takes to be believed."""
+    for _ in range(CONFIRM_BATCHES):
+        clock.advance(0.1)
+        _fresh(plugin)
+        _feed(plugin, _person(track_id=track_id, lock_state=None, **{"embedding": _EMB, **person}))
+        await tick(plugin)
 
 
 @pytest.mark.asyncio
@@ -129,7 +144,7 @@ async def test_follow_sends_a_goal_under_the_lease_and_publishes_state(
     assert state["commanding"] is True
     assert state["range_m"] is not None and state["range_sigma_m"] is not None
     assert {c["kind"] for c in state["range_cues"]} >= {"ground"}
-    assert state["agl_source"] == "baro"
+    assert state["agl_source"] == "ekf"
     assert state["target_ned"] is not None
     assert 80 <= state["pipeline_latency_ms"] <= 81
     assert state["setpoint_rate_hz"] == 0.5
@@ -150,29 +165,74 @@ async def test_setpoint_rate_counts_the_last_two_seconds(monkeypatch: Any) -> No
     for _ in range(9):
         clock.advance(0.05)
         _fresh(plugin)
-        await plugin._tick()
+        await tick(plugin)
     assert len(ctx.flight.setpoints) == 10
     assert plugin._setpoint_rate_hz(clock.now) == 5.0
     clock.advance(3.0)
     assert plugin._setpoint_rate_hz(clock.now) == 0.0
 
 
+async def _tick_at_height(
+    plugin: follow_me.FollowMePlugin, clock: _Clock, agl_m: float | None, source: str | None
+) -> None:
+    """One live sighting and one tick with the pilot at 20 m above the
+    take-off point, reporting ``agl_m``."""
+    _fresh(plugin)
+    _pilot_height(plugin, agl_m, source)
+    _feed(
+        plugin,
+        _person(track_id=7, lock_state=LOCK_LOCKED, embedding=_EMB),
+        ts_ms=int(clock.now * 1000) - 80,
+    )
+    await tick(plugin)
+
+
 @pytest.mark.asyncio
-async def test_rangefinder_height_is_used_and_only_downward(monkeypatch: Any) -> None:
+async def test_goals_are_built_on_the_pilots_height_through_a_dropout(monkeypatch: Any) -> None:
     ctx = _Ctx(config=_follow_config())
     plugin = _make_plugin(ctx)
     plugin._active_camera = "uvc-0"
     clock = _install_clock(monkeypatch)
-    # A forward-facing rangefinder never becomes the height source.
-    plugin._on_distance_sensor(_distance_sensor(3.0, orientation=0))
-    assert not plugin._rangefinder.report.has_reported
-    plugin._on_distance_sensor(_distance_sensor(6.0))
-    await _follow_one(plugin, clock)
+    # 20 m above the take-off point over ground 14 m above it: 6 m up,
+    # want 4 m, so the goal is 2 m lower.
+    await _tick_at_height(plugin, clock, 6.0, "rangefinder")
     state = _state_events(ctx)[-1]
-    assert state["agl_source"] == "rng"
-    assert state["agl_m"] == pytest.approx(6.0)
-    # Terrain-follow: 6 m above ground, want 4 m: the setpoint is 2 m lower.
+    assert (state["agl_m"], state["agl_source"]) == (pytest.approx(6.0), "rangefinder")
     assert ctx.flight.setpoints[-1]["d"] == pytest.approx(-20.0 + 2.0)
+
+    # The rangefinder drops out: the pilot holds the ground it last read, and
+    # the goal stays where it was instead of dropping to 4 m above take-off.
+    for _ in range(40):
+        clock.advance(0.05)
+        await _tick_at_height(plugin, clock, 6.0, "held")
+        assert ctx.flight.setpoints[-1]["d"] == pytest.approx(-20.0 + 2.0)
+    assert _state_events(ctx)[-1]["agl_source"] == "held"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("report", [(None, None), (math.nan, "rangefinder"), None])
+async def test_an_unknown_height_holds_and_never_falls_back(
+    monkeypatch: Any, report: tuple[float | None, str | None] | None
+) -> None:
+    # Unreported, unreadable, or no longer published: the plugin has the
+    # height above take-off (20 m) and must not follow on it.
+    ctx = _Ctx(config=_follow_config())
+    plugin = _make_plugin(ctx)
+    plugin._active_camera = "uvc-0"
+    clock = _install_clock(monkeypatch)
+    await _tick_at_height(plugin, clock, 6.0, "rangefinder")
+    if report is None:
+        monkeypatch.setattr(plugin, "_on_height", lambda _payload: None)
+        clock.advance(0.6)
+    clock.advance(0.05)
+    await _tick_at_height(plugin, clock, *(report or (6.0, "rangefinder")))
+    state = _state_events(ctx)[-1]
+    assert state["phase"] == PHASE_HOLDING
+    assert state["hold_reason"] == HOLD_HEIGHT_UNKNOWN
+    assert state["agl_m"] is None and state["agl_source"] is None
+    # The lease is kept with a hold at the vehicle's own height.
+    hold = ctx.flight.setpoints[-1]
+    assert (hold["kind"], hold["d"]) == ("position", pytest.approx(-20.0))
 
 
 @pytest.mark.asyncio
@@ -190,7 +250,7 @@ async def test_switching_off_releases_the_lease_and_sends_nothing_more(
     for _ in range(8):
         clock.advance(0.05)
         _fresh(plugin)
-        await plugin._tick()
+        await tick(plugin)
     # The pilot brakes to its own hold once the lease is released.
     assert ctx.flight.setpoints[sent:] == []
     assert ctx.flight.releases == [7]
@@ -209,7 +269,7 @@ async def _stop_then_reactivate(
         await ctx.config.set("active", False)
     clock.advance(0.05)
     _fresh(plugin)
-    await plugin._tick()
+    await tick(plugin)
     assert ctx.config._values["active"] is False
     await ctx.config.set("active", True)
     clock.advance(0.05)
@@ -279,7 +339,7 @@ async def test_strict_loss_gives_up_announces_and_holds(monkeypatch: Any) -> Non
     clock.advance(0.05)
     _fresh(plugin)
     _feed(plugin, _person(track_id=7, lock_state=LOCK_LOST))
-    await plugin._tick()
+    await tick(plugin)
 
     assert plugin._tracker.has_lock is False
     assert _events(ctx, FOLLOW_LOST_TOPIC) == [
@@ -298,7 +358,7 @@ async def test_strict_loss_gives_up_announces_and_holds(monkeypatch: Any) -> Non
     clock.advance(0.05)
     _fresh(plugin)
     _feed(plugin, _person(track_id=7, lock_state=LOCK_LOST))
-    await plugin._tick()
+    await tick(plugin)
     assert len(_events(ctx, FOLLOW_LOST_TOPIC)) == 1
 
 
@@ -309,7 +369,7 @@ async def _lose_in_smart(
     clock.advance(0.05)
     _fresh(plugin)
     _feed(plugin, _person(track_id=7, lock_state=LOCK_LOST))
-    await plugin._tick()
+    await tick(plugin)
 
 
 @pytest.mark.asyncio
@@ -344,11 +404,8 @@ async def test_smart_reacquires_a_matching_person_with_an_announced_designate(
     clock = _install_clock(monkeypatch)
     await _lose_in_smart(plugin, clock)
 
-    # The subject reappears, untracked, where the prediction says it is.
-    clock.advance(0.5)
-    _fresh(plugin)
-    _feed(plugin, _person(track_id=None, lock_state=None, embedding=_EMB))
-    await plugin._tick()
+    # The subject reappears, as another track, where the prediction says it is.
+    await _match(plugin, clock)
 
     assert len(ctx.vision.designate_calls) == 1
     assert ctx.vision.designate_calls[0]["class_label"] == "person"
@@ -360,14 +417,14 @@ async def test_smart_reacquires_a_matching_person_with_an_announced_designate(
     clock.advance(0.05)
     _fresh(plugin)
     _feed(plugin, _person(track_id=9, lock_state=LOCK_LOCKED, embedding=_EMB))
-    await plugin._tick()
+    await tick(plugin)
     assert plugin._recovery is None
     assert plugin._filter_track_id == 9
     assert _state_events(ctx)[-1]["phase"] == PHASE_FOLLOWING
     (event,) = _events(ctx, FOLLOW_REACQUIRED_TOPIC)
     assert event["track_id"] == 9
     assert event["similarity"] == pytest.approx(1.0)
-    assert event["gap_s"] == pytest.approx(0.55)
+    assert event["gap_s"] == pytest.approx(0.35)
 
 
 @pytest.mark.asyncio
@@ -378,10 +435,7 @@ async def test_smart_ignores_a_person_who_looks_different(monkeypatch: Any) -> N
     clock = _install_clock(monkeypatch)
     await _lose_in_smart(plugin, clock)
 
-    clock.advance(0.2)
-    _fresh(plugin)
-    _feed(plugin, _person(track_id=None, lock_state=None, embedding=_OTHER_EMB))
-    await plugin._tick()
+    await _match(plugin, clock, embedding=_OTHER_EMB)
     assert ctx.vision.designate_calls == []
 
 
@@ -395,12 +449,9 @@ async def test_smart_ignores_a_lookalike_far_from_the_prediction(
     clock = _install_clock(monkeypatch)
     await _lose_in_smart(plugin, clock)
 
-    clock.advance(0.2)
-    _fresh(plugin)
     # Same appearance, but at the far left edge of the frame.
     far = BoundingBox(x=5.0, y=100.0, width=10.0, height=10.0)
-    _feed(plugin, _person(track_id=None, lock_state=None, bbox=far, embedding=_EMB))
-    await plugin._tick()
+    await _match(plugin, clock, bbox=far)
     assert ctx.vision.designate_calls == []
 
 
@@ -454,7 +505,12 @@ async def test_on_start_wires_telemetry_embeddings_and_the_scan(monkeypatch: Any
     plugin = follow_me.FollowMePlugin()
     await plugin.on_start(ctx)
     try:
-        for name in ("ATTITUDE", "LOCAL_POSITION_NED", "DISTANCE_SENSOR", "HEARTBEAT"):
+        # The height above ground is the pilot's, never the plugin's own.
+        assert "DISTANCE_SENSOR" not in ctx.mavlink.subscriptions
+        assert "GLOBAL_POSITION_INT" not in ctx.mavlink.subscriptions
+        ctx.events.subscriptions["flight.height"]({"agl_m": 5.0, "agl_source": "held"})
+        assert plugin._agl(follow_me.fc_state.monotonic()) == (5.0, "held")
+        for name in ("ATTITUDE", "LOCAL_POSITION_NED", "HEARTBEAT"):
             assert name in ctx.mavlink.subscriptions
         # The router owns the stream rates; the plugin sends nothing at start.
         assert ctx.mavlink.sent == []
@@ -487,7 +543,7 @@ async def test_template_is_not_learned_while_another_person_overlaps(monkeypatch
         _person(track_id=None, lock_state=None, bbox=overlapping, embedding=_OTHER_EMB),
         ts_ms=int(clock.now * 1000),
     )
-    await plugin._tick()
+    await tick(plugin)
     assert plugin._filter.initialized and plugin._template is None
     clock.advance(0.05)
     await _follow_one(plugin, clock)

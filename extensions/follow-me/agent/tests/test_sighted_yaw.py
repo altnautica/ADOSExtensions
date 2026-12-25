@@ -20,12 +20,12 @@ from follow_fakes import (
     _arm_guided,
     _attitude,
     _Ctx,
-    _distance_sensor,
-    _global_position,
     _install_clock,
     _local_position,
     _make_plugin,
+    _pilot_height,
     _seed_lock,
+    tick,
 )
 from follow_me.state import LOCK_LOCKED
 
@@ -45,14 +45,13 @@ _LEFT_MOVED = BoundingBox(x=200.0, y=200.0, width=28.0, height=70.0)
 def _pose(plugin: Any, yaw: float = 0.0) -> None:
     plugin._on_attitude(_attitude(0.0, 0.0, yaw))
     plugin._on_local_position(_local_position(0.0, 0.0, -2.5))
-    plugin._on_global_position(_global_position(12.0, 77.0, 2.5))
-    plugin._on_distance_sensor(_distance_sensor(2.5))
+    _pilot_height(plugin, 2.5)
     _arm_guided(plugin)
 
 
 async def _sight(plugin: Any, clock: Any, bbox: BoundingBox, lock_state: str = LOCK_LOCKED) -> None:
     _seed_lock(plugin, track_id=7, lock_state=lock_state, bbox=bbox, at=clock.now)
-    await plugin._tick()
+    await tick(plugin)
 
 
 def _estimate_bearing(plugin: Any, now: float) -> float:
@@ -127,3 +126,25 @@ async def test_an_unsure_hold_faces_the_sighting_and_stops_the_estimate(monkeypa
     hold = ctx.flight.setpoints[-1]
     assert hold["kind"] == "position"
     assert hold["yaw"] == pytest.approx(1.0)
+
+
+@pytest.mark.asyncio
+async def test_a_sighting_is_aimed_at_from_where_the_vehicle_has_got_to(monkeypatch: Any) -> None:
+    clock = _install_clock(monkeypatch)
+    plugin = _make_plugin(_Ctx(config=_CONFIG))
+    _pose(plugin)
+    await _sight(plugin, clock, _LEFT)
+    fix = plugin._last_fix
+    assert fix is not None
+    subject = (fix.offset_north_m, fix.offset_east_m)
+
+    # No sighting for 2 s while the vehicle circles a quarter of the way
+    # round: due east of the subject, it looks back west at it.
+    clock.advance(2.0)
+    plugin._on_local_position(_local_position(subject[0], subject[1] + 8.0, -2.5))
+    assert plugin._sighted_bearing(clock.now) == pytest.approx(-math.pi / 2)
+
+    # An EKF position reset moves the vehicle and the point alike.
+    plugin._on_frame_shift(3.0, -4.0, 0.0)
+    plugin._on_local_position(_local_position(subject[0] + 3.0, subject[1] + 4.0, -2.5))
+    assert plugin._sighted_bearing(clock.now) == pytest.approx(-math.pi / 2)

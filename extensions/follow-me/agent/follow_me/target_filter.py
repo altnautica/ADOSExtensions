@@ -540,7 +540,7 @@ class TargetFilter:
         return math.sqrt(max(0.0, d2))
 
     def update(
-        self, t: float, north: float, east: float, r: Cov2, *, gated: bool = True
+        self, t: float, north: float, east: float, r: Cov2, *, gated: bool = True, scatter: bool = True
     ) -> bool:
         """Fuse one north/east position measurement taken at ``t``; whether
         it was fused.
@@ -556,7 +556,8 @@ class TargetFilter:
         :data:`REACQUIRE_GAP_S`) that jumped is held out until the next
         ones show which was right. ``gated=False`` fuses a measurement
         already checked elsewhere (a re-acquire) as it is, or starts the
-        estimate over on it when it jumped."""
+        estimate over on it when it jumped. ``scatter=False`` leaves the
+        measurement out of the measured scatter."""
         if self._x is None:
             self._restart(t, north, east, r)
             return True
@@ -588,7 +589,7 @@ class TargetFilter:
             s_inv = _innovation_inverse(p, ((r[0][0] * w, r[0][1] * w), (r[1][0] * w, r[1][1] * w)))
             if s_inv is None:
                 return False
-        if gated:
+        if gated and scatter:
             # A fix fused unchecked (a re-acquire, a start over) is not
             # range noise.
             self._note_scatter(p, r, y)

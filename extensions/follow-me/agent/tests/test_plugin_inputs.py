@@ -1,4 +1,4 @@
-"""Plugin tests: projection inputs (frame size, gimbal attitude, frozen boxes)
+"""Plugin tests: projection inputs (frame size, camera pose, frozen boxes)
 and telemetry freshness: the loop projects only through current vehicle state.
 """
 
@@ -18,10 +18,12 @@ from follow_me.state import (
     LOCK_LOCKED,
 )
 from follow_fakes import (
+    FRONT,
     _Ctx,
     _attitude,
     _heartbeat,
-    _mount_orientation,
+    _see_camera,
+    camera_pose,
     _local_position,
     _level_pose,
     _arm_guided,
@@ -31,11 +33,12 @@ from follow_fakes import (
     _state_events,
     _telemetry_config,
     _spy_projection,
+    tick,
 )
 
 
 # ---------------------------------------------------------------------------
-# Projection inputs: real frame size, real gimbal attitude, and the coast hold.
+# Projection inputs: real frame size, the camera pose, and the coast hold.
 # ---------------------------------------------------------------------------
 
 
@@ -59,6 +62,7 @@ async def test_real_frame_size_from_the_batch_feeds_the_projection(
     # real _on_batch path so the plugin caches the dimensions.
     batch = DetectionBatch(
         model_id="coco-person",
+        camera_pose=FRONT,
         camera_id="uvc-0",
         frame_id=1,
         ts_ms=0,
@@ -77,7 +81,7 @@ async def test_real_frame_size_from_the_batch_feeds_the_projection(
     plugin._on_batch(batch)
 
     captured = _spy_projection(monkeypatch)
-    await plugin._tick()
+    await tick(plugin)
 
     # The projection is fed the batch's real dimensions, not a bbox guess.
     assert captured["frame_width"] == 1920
@@ -85,105 +89,24 @@ async def test_real_frame_size_from_the_batch_feeds_the_projection(
 
 
 @pytest.mark.asyncio
-async def test_reported_gimbal_attitude_feeds_the_projection(
-    monkeypatch: Any,
-) -> None:
-    ctx = _Ctx(
-        config={
-            "active": True,
-            "gimbal_point": True,
-            "designate_camera": "uvc-0",
-        }
-    )
+async def test_the_camera_at_the_exposure_feeds_the_projection(monkeypatch: Any) -> None:
+    ctx = _Ctx(config={"active": True, "gimbal_point": True, "designate_camera": "uvc-0"})
     plugin = _make_plugin(ctx)
     _level_pose(plugin)
     _arm_guided(plugin)
-    # MOUNT_ORIENTATION reports the gimbal pitched 40 deg down (negative = down)
-    # and yawed 15 deg to the right of the nose.
-    plugin._on_mount_orientation(_mount_orientation(-40.0, 15.0))
-
+    # A stabilised gimbal 40° down and 15° right of the nose, zoomed out.
+    _see_camera(
+        plugin, camera_pose(-40.0, 15.0, hfov_deg=60.0, gimbal=True, stabilised=True)
+    )
     _seed_lock(plugin, track_id=7, lock_state=LOCK_LOCKED)
 
     captured = _spy_projection(monkeypatch)
-    await plugin._tick()
+    await tick(plugin)
 
-    # The reported attitude (converted to projection convention: +40 down) is
-    # the boresight; the fixed mount pitch does not stack on top of it.
-    assert captured["gimbal_pitch_deg"] == 40.0
-    assert captured["gimbal_yaw_deg"] == 15.0
-    assert captured["mount_pitch_deg"] == 0.0
-
-
-def _gimbal_point_ctx() -> _Ctx:
-    return _Ctx(
-        config={
-            "active": True,
-            "gimbal_point": True,
-            "designate_camera": "uvc-0",
-            "follow_distance_m": 6.0,
-            "follow_height_m": 4.0,
-        }
-    )
-
-
-async def _two_sightings(plugin: Any, clock: Any, monkeypatch: Any) -> dict[str, Any]:
-    """Tick on one sighting (which commands the gimbal), then project a
-    second, fresh one (a new bbox, so not coasting); what that projection
-    was given."""
-    _seed_lock(
-        plugin, track_id=7, lock_state=LOCK_LOCKED, bbox=BoundingBox(315.0, 235.0, 10.0, 10.0), at=clock.now
-    )
-    await plugin._tick()
-    assert plugin._commanded_gimbal is not None
-    clock.advance(0.05)
-    captured = _spy_projection(monkeypatch)
-    _seed_lock(
-        plugin, track_id=7, lock_state=LOCK_LOCKED, bbox=BoundingBox(320.0, 240.0, 12.0, 12.0), at=clock.now
-    )
-    await plugin._tick()
-    return captured
-
-
-@pytest.mark.asyncio
-async def test_falls_back_to_the_last_commanded_gimbal_angle(
-    monkeypatch: Any,
-) -> None:
-    clock = _install_clock(monkeypatch)
-    plugin = _make_plugin(_gimbal_point_ctx())
-    # A gimbal is on board: it reported once, then the report aged out.
-    plugin._on_mount_orientation(_mount_orientation(-30.0, 0.0))
-    clock.advance(2.5)
-    _level_pose(plugin)
-    _arm_guided(plugin)
-
-    # The first sighting bootstraps on the fixed mount pitch and commands the
-    # gimbal; the second, with still no current report, is projected through
-    # the commanded angle, not the mount.
-    captured = await _two_sightings(plugin, clock, monkeypatch)
-
-    assert (captured["gimbal_pitch_deg"], captured["gimbal_yaw_deg"]) == (
-        plugin._commanded_gimbal
-    )
-    assert captured["mount_pitch_deg"] == 0.0
-
-
-@pytest.mark.asyncio
-async def test_a_fixed_camera_is_projected_through_its_mount_whatever_was_commanded(
-    monkeypatch: Any,
-) -> None:
-    # No gimbal has ever reported: the pointing command goes nowhere and the
-    # camera still looks along its mount. Projecting through the commanded
-    # angle would aim each measurement at the previous estimate.
-    clock = _install_clock(monkeypatch)
-    plugin = _make_plugin(_gimbal_point_ctx())
-    _level_pose(plugin)
-    _arm_guided(plugin)
-
-    captured = await _two_sightings(plugin, clock, monkeypatch)
-
-    # The reference front camera's mount, 15° below the nose.
-    assert captured["mount_pitch_deg"] == 15.0
-    assert (captured["gimbal_pitch_deg"], captured["gimbal_yaw_deg"]) == (0.0, 0.0)
+    cam = captured["cam"]
+    assert (cam.camera_pitch_deg, cam.camera_yaw_deg) == (-40.0, 15.0)
+    assert cam.stabilised is True and cam.yaw_from_north is False
+    assert captured["horizontal_fov_deg"] == 60.0
 
 
 @pytest.mark.asyncio
@@ -205,7 +128,7 @@ async def test_coasting_holds_the_last_setpoint_without_recomputing(
 
     # One sighting, one fresh command.
     _seed_lock(plugin, track_id=7, lock_state=LOCK_LOCKED)
-    await plugin._tick()
+    await tick(plugin)
     assert len(ctx.flight.setpoints) == 1
     first_setpoint = ctx.flight.setpoints[-1]
 
@@ -215,7 +138,7 @@ async def test_coasting_holds_the_last_setpoint_without_recomputing(
     # of the stale bbox (the commanded velocity and yaw carry on smoothly).
     plugin._on_attitude(_attitude(0.0, 0.0, 1.0))
     captured = _spy_projection(monkeypatch)
-    await plugin._tick()
+    await tick(plugin)
 
     assert captured == {}, "coasting must not re-project the stale bbox"
     assert len(ctx.flight.setpoints) == 2
@@ -258,7 +181,7 @@ async def test_a_stalled_pose_stops_commanding_and_names_the_reason(
     # thing wrong is that the vehicle state is no longer current.
     clock.advance(1.0)
 
-    await plugin._tick()
+    await tick(plugin)
 
     assert not ctx.flight.setpoints, (
         "a pose that stopped updating must not be projected through: the "
@@ -292,7 +215,7 @@ async def test_a_stalled_attitude_alone_stops_commanding(
     _arm_guided(plugin)
     _seed_lock(plugin, track_id=7, lock_state=LOCK_LOCKED, at=clock.now)
 
-    await plugin._tick()
+    await tick(plugin)
 
     assert not ctx.flight.setpoints, (
         "a stalled attitude alone must stop the follow; a still-flowing "
@@ -318,7 +241,7 @@ async def test_a_stalled_position_alone_stops_commanding(
     _arm_guided(plugin)
     _seed_lock(plugin, track_id=7, lock_state=LOCK_LOCKED, at=clock.now)
 
-    await plugin._tick()
+    await tick(plugin)
 
     assert not ctx.flight.setpoints, "a stalled position alone must stop the follow"
     states = _state_events(ctx)
@@ -339,7 +262,7 @@ async def test_the_follow_resumes_when_pose_telemetry_comes_back(
     _seed_lock(plugin, track_id=7, lock_state=LOCK_LOCKED, at=clock.now)
 
     clock.advance(1.0)
-    await plugin._tick()
+    await tick(plugin)
     assert not ctx.flight.setpoints
 
     # Telemetry resumes.
@@ -352,7 +275,7 @@ async def test_the_follow_resumes_when_pose_telemetry_comes_back(
         bbox=BoundingBox(316.0, 236.0, 10.0, 10.0),
         at=clock.now,
     )
-    await plugin._tick()
+    await tick(plugin)
 
     assert ctx.flight.setpoints, "current telemetry must resume the follow"
     states = _state_events(ctx)
@@ -381,7 +304,7 @@ async def test_a_stalled_heartbeat_stops_commanding_and_clears_the_arm_readback(
     _level_pose(plugin)
     _seed_lock(plugin, track_id=7, lock_state=LOCK_LOCKED, at=clock.now)
 
-    await plugin._tick()
+    await tick(plugin)
 
     assert not ctx.flight.setpoints, "a silent flight controller must not be commanded"
     states = _state_events(ctx)
@@ -406,7 +329,7 @@ async def test_a_stale_heartbeat_is_reported_apart_from_a_disarmed_one(
     plugin._on_heartbeat(_heartbeat(base_mode=0x01, custom_mode=4, autopilot=3))
     _seed_lock(plugin, track_id=7, lock_state=LOCK_LOCKED, at=clock.now)
 
-    await plugin._tick()
+    await tick(plugin)
 
     states = _state_events(ctx)
     assert states[-1]["hold_reason"] == HOLD_FC_DISARMED
@@ -426,50 +349,7 @@ async def test_a_refused_lease_is_named_distinctly(monkeypatch: Any) -> None:
     _seed_lock(plugin, track_id=7, lock_state=LOCK_LOCKED, at=clock.now)
     plugin._filter.update(clock.now, 10.0, 0.0, [[0.25, 0.0], [0.0, 0.25]])
 
-    await plugin._tick()
+    await tick(plugin)
 
     states = _state_events(ctx)
     assert states[-1]["hold_reason"] == HOLD_LEASE_REFUSED
-
-
-@pytest.mark.asyncio
-async def test_a_stalled_gimbal_report_falls_back_to_the_commanded_angle(
-    monkeypatch: Any,
-) -> None:
-    # A MOUNT_ORIENTATION report is the boresight only while it is current.
-    # Once it stops arriving, the angle the plugin itself last commanded
-    # tracks the gimbal's real aim better than a report that predates it.
-    cfg = _telemetry_config()
-    cfg["gimbal_point"] = True
-    ctx = _Ctx(config=cfg)
-    plugin = _make_plugin(ctx)
-    clock = _install_clock(monkeypatch)
-    _level_pose(plugin)
-    _arm_guided(plugin)
-    plugin._on_mount_orientation(_mount_orientation(-40.0, 15.0))
-    _seed_lock(plugin, track_id=7, lock_state=LOCK_LOCKED, at=clock.now)
-
-    await plugin._tick()
-    assert plugin._commanded_gimbal is not None
-    commanded = plugin._commanded_gimbal
-    assert commanded != (40.0, 15.0), "the test needs the two angles to differ"
-
-    # The gimbal stops reporting. Everything else is refreshed.
-    clock.advance(2.5)
-    _level_pose(plugin)
-    _arm_guided(plugin)
-    _seed_lock(
-        plugin,
-        track_id=7,
-        lock_state=LOCK_LOCKED,
-        bbox=BoundingBox(320.0, 240.0, 12.0, 12.0),
-        at=clock.now,
-    )
-
-    captured = _spy_projection(monkeypatch)
-    await plugin._tick()
-
-    assert (captured["gimbal_pitch_deg"], captured["gimbal_yaw_deg"]) == commanded, (
-        "a stale gimbal report must decay to the commanded angle, not be "
-        "believed indefinitely"
-    )

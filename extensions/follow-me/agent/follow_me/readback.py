@@ -7,14 +7,16 @@ import math
 from typing import Any
 
 from follow_me import fc_state, projection
-from follow_me.camera import CameraGeometry, configured_geometry, geometry_of
+from follow_me.camera import FollowCamera, follow_camera, sensor_ts_ms
+from follow_me.height import PilotHeight
 from follow_me.loop import SETPOINT_RATE_WINDOW_S
 from follow_me.predict import MAX_PATH_POINTS, predicted_path, search_ellipse, target_of
-from follow_me.projection import CameraPose, TargetFix
+from follow_me.projection import CameraAttitude, TargetFix
 from follow_me.ranging import Scan
 from follow_me.speed_limit import effective_limit, faster_than
 from follow_me.state import (
     FOLLOW_STATE_TOPIC,
+    HOLD_CONFIRM_SUBJECT,
     OUTPACED_AFTER_S,
     PHASE_SEARCHING,
     RECOVERY_PHASES,
@@ -47,7 +49,9 @@ _DISCRETE_KEYS = (
     "lock_state",
     "commanding",
     "hold_reason",
+    "refusal",
     "target_id",
+    "candidate_track_id",
     "reacquire_mode",
     "agl_source",
     "follow_mode",
@@ -76,9 +80,7 @@ class ReadbackMixin:
     _ctx: Any
     _pose: fc_state.Pose
     _fc: fc_state.FcState
-    _gimbal: fc_state.GimbalState
-    _rangefinder: fc_state.Rangefinder
-    _commanded_gimbal: tuple[float, float] | None
+    _height: PilotHeight
     _last_frame_wh: tuple[int, int] | None
     _scan: Scan | None
     _scan_at: float
@@ -97,7 +99,9 @@ class ReadbackMixin:
     _lease_id: str | None
     _nudges: Any
     _orbit_phase: float | None
-    _geometry: CameraGeometry
+    _camera: FollowCamera
+    _background: Any
+    _refusal: str | None
     _latest_batch: Any
     _recovery: Any
     # Since when the subject has been measured faster than the limit, the
@@ -105,7 +109,6 @@ class ReadbackMixin:
     _outpaced_since_s: float | None
     _nav_feed: Any
     _subject_motion: Any
-    _range_tier: Any
 
     def _setpoint_rate_hz(self, now: float) -> float:
         """Setpoints sent per second over the last SETPOINT_RATE_WINDOW_S."""
@@ -121,72 +124,22 @@ class ReadbackMixin:
             return self._last_frame_wh
         return (_DEFAULT_FRAME_W, _DEFAULT_FRAME_H)
 
-    def _gimbal_angles_deg(
-        self, cfg: FollowConfig, now: float
-    ) -> tuple[float, float] | None:
-        """The camera boresight pitch/yaw (pitch positive = down, yaw positive
-        = right of the nose), or ``None`` for a fixed camera whose tilt is the
-        configured mount pitch.
+    def _camera_attitude(
+        self, camera: FollowCamera, exposed_s: float | None = None
+    ) -> CameraAttitude:
+        """The camera's attitude, on the vehicle's at ``exposed_s`` (a
+        frame's exposure on the flight controller's clock) when given, else the
+        latest. A box is a picture of where the subject was when its frame was
+        exposed; the vehicle has pitched and yawed since, and projecting the
+        box through the newer attitude moves the subject by metres."""
+        if exposed_s is not None:
+            return camera.attitude(self._pose.attitude_at(exposed_s))
+        return camera.attitude((self._pose.roll, self._pose.pitch, self._pose.yaw))
 
-        Preference: the FC's CURRENT reported gimbal attitude, then the last
-        angle the plugin commanded (only when gimbal pointing is enabled and
-        a gimbal has reported at least once), then ``None``. A report that has
-        aged out drops to the commanded angle rather than being believed
-        indefinitely. With no gimbal the camera is fixed: projecting a box
-        through the angle the plugin asked for would aim each measurement at
-        the previous estimate, and the estimate then runs away from the
-        subject.
-        """
-        if self._gimbal.report.is_fresh(now):
-            return (self._gimbal.pitch_deg, self._gimbal.yaw_deg)
-        if cfg.gimbal_point and self._gimbal.present and self._commanded_gimbal is not None:
-            return self._commanded_gimbal
-        return None
-
-    def _camera_pose(
-        self,
-        cfg: FollowConfig,
-        now: float,
-        geometry: CameraGeometry,
-        exposed_s: float | None = None,
-    ) -> CameraPose:
-        """The camera's pose, with the vehicle attitude at ``exposed_s`` (a
-        frame's exposure on the flight controller's clock) when given, else
-        the latest. A box is a picture of where the subject was when its
-        frame was exposed; the vehicle has pitched and yawed since, and
-        projecting the box through the newer attitude moves the subject by
-        metres."""
-        roll, pitch, yaw = (
-            self._pose.attitude_at(exposed_s)
-            if exposed_s is not None
-            else (self._pose.roll, self._pose.pitch, self._pose.yaw)
-        )
-        # A reported or commanded gimbal angle is the TOTAL orientation
-        # relative to the vehicle, so it replaces the fixed mount tilt.
-        gimbal = self._gimbal_angles_deg(cfg, now)
-        if gimbal is None:
-            return CameraPose(
-                roll_rad=roll,
-                pitch_rad=pitch,
-                yaw_rad=yaw,
-                mount_pitch_deg=geometry.mount_down_deg,
-            )
-        return CameraPose(
-            roll_rad=roll,
-            pitch_rad=pitch,
-            yaw_rad=yaw,
-            gimbal_pitch_deg=gimbal[0],
-            gimbal_yaw_deg=gimbal[1],
-        )
-
-    def _agl(self, now: float) -> tuple[float, str]:
-        return projection.select_agl(
-            rangefinder_usable=self._rangefinder.usable(now),
-            rangefinder_m=self._rangefinder.distance_m,
-            roll_rad=self._pose.roll,
-            pitch_rad=self._pose.pitch,
-            baro_agl_m=self._pose.baro_agl_m(now),
-        )
+    def _agl(self, now: float) -> tuple[float, str] | None:
+        """The pilot's height above ground and its source, ``None`` while it
+        is unknown."""
+        return self._height.at(now)
 
     def _fresh_scan(self, now: float) -> Scan | None:
         if self._scan is None or (now - self._scan_at) > _SCAN_MAX_AGE_S:
@@ -195,15 +148,18 @@ class ReadbackMixin:
 
     def _measure_box(
         self,
-        cfg: FollowConfig,
         now: float,
         bbox: Any,
         frame_w: int,
         frame_h: int,
-        geometry: CameraGeometry,
+        camera: FollowCamera,
         exposed_s: float | None = None,
     ) -> TargetFix | None:
-        agl, source = self._agl(now)
+        """Where the subject of ``bbox`` stands; ``None`` through a camera
+        whose angles or field of view are not known."""
+        if not camera.usable or camera.hfov_deg is None:
+            return None
+        agl, source = self._agl(now) or (None, None)
         return projection.measure_target(
             bbox_x=float(bbox.x),
             bbox_y=float(bbox.y),
@@ -211,31 +167,32 @@ class ReadbackMixin:
             bbox_h=float(bbox.height),
             frame_width=frame_w,
             frame_height=frame_h,
-            horizontal_fov_deg=geometry.hfov_deg,
-            cam=self._camera_pose(cfg, now, geometry, exposed_s),
+            horizontal_fov_deg=camera.hfov_deg,
+            cam=self._camera_attitude(camera, exposed_s),
             agl_m=agl,
             agl_source=source,
             scan=self._fresh_scan(now),
         )
 
-    def _predicted_bbox(
-        self, cfg: FollowConfig, now: float, x: list[float]
-    ) -> dict[str, object] | None:
+    def _predicted_bbox(self, now: float, x: list[float]) -> dict[str, object] | None:
+        height = self._agl(now)
+        camera = self._camera
+        if height is None or not camera.usable or camera.hfov_deg is None:
+            return None
         sighting = self._sighting
         frame_w, frame_h = (
             sighting.frame_wh
             if sighting is not None and sighting.frame_wh
             else self._frame_size()
         )
-        geometry = sighting.geometry if sighting is not None else self._geometry
         box = projection.predict_bbox(
             offset_north_m=x[0] - self._pose.north_m,
             offset_east_m=x[1] - self._pose.east_m,
-            agl_m=self._agl(now)[0],
-            cam=self._camera_pose(cfg, now, geometry),
+            agl_m=height[0],
+            cam=self._camera_attitude(camera),
             frame_width=frame_w,
             frame_height=frame_h,
-            horizontal_fov_deg=geometry.hfov_deg,
+            horizontal_fov_deg=camera.hfov_deg,
         )
         if box is None:
             return None
@@ -254,7 +211,7 @@ class ReadbackMixin:
             "h": round(box[3], 1),
         }
 
-    async def _publish_state(
+    def _publish_state(
         self,
         cfg: FollowConfig | None,
         *,
@@ -294,7 +251,17 @@ class ReadbackMixin:
         self._last_heartbeat = now
         if self._ctx is None:
             return
-        await self._ctx.events.publish(FOLLOW_STATE_TOPIC, cur)
+        # A report not out yet is replaced by this one, so a slow host gets the
+        # newest and no backlog.
+        self._background.post(
+            "publish",
+            lambda: self._ctx.events.publish(FOLLOW_STATE_TOPIC, cur),
+            replaces=FOLLOW_STATE_TOPIC,
+        )
+
+    def _publish_event(self, topic: str, payload: dict[str, object]) -> None:
+        """Publish a one-shot event, in order with the reports around it."""
+        self._background.post("publish", lambda: self._ctx.events.publish(topic, payload))
 
     def _build_state(
         self,
@@ -320,6 +287,7 @@ class ReadbackMixin:
             fc_armed=self._fc.armed_at(now),
             fc_guided=self._fc.guided_at(now),
             hold_reason=None if commanding else hold_reason,
+            refusal=self._refusal,
             predicted_bbox=predicted_bbox,
             pipeline_latency_ms=self._latency_ms,
             setpoint_rate_hz=self._setpoint_rate_hz(now),
@@ -336,16 +304,11 @@ class ReadbackMixin:
         state.nudged = self._nudges.nudged
         if self._orbit_phase is not None:
             state.orbit_phase_deg = _r(math.degrees(self._orbit_phase) % 360.0, 1)
-        # Before the first batch, and after a settings change, the settings
-        # (or the default) are what the next frame will be projected with.
-        geometry = (
-            self._geometry
-            if cfg is None
-            else geometry_of(self._latest_batch, configured_geometry(cfg))
-        )
-        state.camera_hfov_deg = _r(geometry.hfov_deg, 1)
-        state.camera_mount_pitch_deg = _r(geometry.mount_pitch_deg, 1)
-        state.camera_geometry_source = geometry.source
+        # After a settings change, what the next frame will be projected with.
+        camera = self._camera if cfg is None else follow_camera(self._latest_batch, cfg)
+        state.camera_hfov_deg = _r(camera.hfov_deg, 1)
+        state.camera_mount_pitch_deg = _r(camera.pitch_deg, 1)
+        state.camera_geometry_source = camera.source
         if cfg is not None:
             state.reacquire_mode = cfg.reacquire_mode
             state.follow_mode = cfg.follow_mode
@@ -372,10 +335,10 @@ class ReadbackMixin:
         if self._sighting is not None and self._tracker.has_lock:
             state.confidence = _r(float(self._sighting.confidence), 3)
             state.target_bbox = _sighting_box(self._sighting)
-        if self._pose.attitude.is_fresh(now):
-            agl, source = self._agl(now)
-            state.agl_m = _r(agl)
-            state.agl_source = source
+        height = self._agl(now)
+        if height is not None:
+            state.agl_m = _r(height[0])
+            state.agl_source = height[1]
         # The estimate the goals are built on: the engine's subject state
         # while it is fresh, else the follow's own filter.
         subject = self._subject_view(now)
@@ -428,6 +391,9 @@ class ReadbackMixin:
             return
         if rec.hold_ne is not None:
             state.hold_ne = [rec.hold_ne[0], rec.hold_ne[1]]
+        if rec.hold_reason == HOLD_CONFIRM_SUBJECT:
+            state.candidate_track_id = rec.asked_track
+            state.candidate_bbox = _track_box(self._latest_batch, rec.asked_track)
         if phase not in RECOVERY_PHASES:
             # Holding for the operator: the pilot's last vantage no longer
             # applies.
@@ -481,19 +447,43 @@ def _predicted_ned(filt: Any, now: float) -> list[list[float]] | None:
 def _sighting_box(s: Any) -> dict[str, object]:
     """The followed track's box as the read-back carries it, with its frame
     size and capture times."""
-    w, h = s.frame_wh if s.frame_wh else (None, None)
-    b = s.bbox
+    return _box(s.camera_id, s.track_id, s.bbox, s.frame_wh, s.ts_ms, s.ts_sensor_ms)
+
+
+def _track_box(batch: Any, track_id: int | None) -> dict[str, object] | None:
+    """The box of ``track_id`` in ``batch``, as :func:`_sighting_box`'s;
+    ``None`` when it is not there."""
+    for det in getattr(batch, "detections", None) or ():
+        if track_id is None or det.track_id != track_id or det.bbox is None:
+            continue
+        w, h = batch.frame_width, batch.frame_height
+        size = (int(w), int(h)) if w and h else None
+        return _box(
+            str(batch.camera_id), track_id, det.bbox, size, int(batch.ts_ms or 0), sensor_ts_ms(batch)
+        )
+    return None
+
+
+def _box(
+    camera_id: str,
+    track_id: int,
+    b: Any,
+    frame_wh: tuple[int, int] | None,
+    ts_ms: int,
+    ts_sensor_ms: int | None,
+) -> dict[str, object]:
+    w, h = frame_wh if frame_wh else (None, None)
     return {
-        "camera_id": s.camera_id,
-        "track_id": s.track_id,
+        "camera_id": camera_id,
+        "track_id": track_id,
         "frame_w": w,
         "frame_h": h,
         "x": round(float(b.x), 1),
         "y": round(float(b.y), 1),
         "w": round(float(b.width), 1),
         "h": round(float(b.height), 1),
-        "ts_ms": s.ts_ms,
-        "ts_sensor_ms": s.ts_sensor_ms,
+        "ts_ms": ts_ms,
+        "ts_sensor_ms": ts_sensor_ms,
     }
 
 

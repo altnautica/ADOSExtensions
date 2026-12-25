@@ -18,6 +18,7 @@ from follow_fakes import (
     _make_plugin,
     _state_events,
     _telemetry_config,
+    tick,
 )
 from follow_me import FollowMePlugin, setpoint
 from follow_me.state import (
@@ -32,7 +33,7 @@ from follow_me.state import (
     PHASE_REPOSITIONING,
     PHASE_SEARCHING,
 )
-from test_follow_v03 import _EMB, _OTHER_EMB, _feed, _follow_one, _fresh, _person
+from test_follow_v03 import _EMB, _OTHER_EMB, _feed, _follow_one, _fresh, _match, _person
 
 
 def _cfg(**over: Any) -> dict[str, Any]:
@@ -53,7 +54,7 @@ async def _lose(plugin: FollowMePlugin, clock: _Clock) -> None:
     clock.advance(0.05)
     _fresh(plugin)
     _feed(plugin, _person(track_id=7, lock_state=LOCK_LOST))
-    await plugin._tick()
+    await tick(plugin)
 
 
 async def _step(plugin: FollowMePlugin, clock: _Clock, dt: float) -> None:
@@ -62,7 +63,7 @@ async def _step(plugin: FollowMePlugin, clock: _Clock, dt: float) -> None:
     clock.advance(dt)
     _fresh(plugin)
     _feed(plugin)
-    await plugin._tick()
+    await tick(plugin)
 
 
 def _status(state: str, **over: Any) -> dict[str, Any]:
@@ -166,7 +167,7 @@ async def test_budget_runs_out_into_a_latched_hover_and_the_prompt(monkeypatch: 
     clock.advance(0.05)
     _fresh(plugin)
     plugin._pose.north_m += 0.7
-    await plugin._tick()
+    await tick(plugin)
     assert [ctx.flight.setpoints[-1]["n"], ctx.flight.setpoints[-1]["e"]] == st["hold_ne"]
     assert len(_events(ctx, FOLLOW_LOST_TOPIC)) == 1
 
@@ -177,21 +178,15 @@ async def test_only_the_same_person_is_relocked_and_it_is_announced(monkeypatch:
     plugin = _plugin(ctx)
     clock = _install_clock(monkeypatch)
     await _lose(plugin, clock)
-    clock.advance(0.3)
-    _fresh(plugin)
-    _feed(plugin, _person(track_id=None, lock_state=None, embedding=_OTHER_EMB))
-    await plugin._tick()
+    await _match(plugin, clock, embedding=_OTHER_EMB)
     assert ctx.vision.designate_calls == []
-    clock.advance(0.3)
-    _fresh(plugin)
-    _feed(plugin, _person(track_id=None, lock_state=None, embedding=_EMB))
-    await plugin._tick()
+    await _match(plugin, clock)
     assert len(ctx.vision.designate_calls) == 1
     assert _events(ctx, FOLLOW_REACQUIRED_TOPIC) == []
     clock.advance(0.05)
     _fresh(plugin)
     _feed(plugin, _person(track_id=9, lock_state=LOCK_LOCKED, embedding=_EMB))
-    await plugin._tick()
+    await tick(plugin)
     assert _state_events(ctx)[-1]["phase"] == PHASE_FOLLOWING
     assert plugin._recovery is None and plugin._filter_track_id == 9
     (ev,) = _events(ctx, FOLLOW_REACQUIRED_TOPIC)
@@ -211,10 +206,7 @@ async def test_a_relock_restarts_the_orbit_at_the_drone(monkeypatch: Any) -> Non
     plugin = _plugin(ctx)
     clock = _install_clock(monkeypatch)
     await _lose(plugin, clock)
-    clock.advance(0.3)
-    _fresh(plugin)
-    _feed(plugin, _person(track_id=None, lock_state=None, embedding=_EMB))
-    await plugin._tick()
+    await _match(plugin, clock)
     assert len(ctx.vision.designate_calls) == 1
     est = plugin._filter.predicted(clock.now)[0]
     drone = setpoint.bearing(est[0], est[1], plugin._pose.north_m, plugin._pose.east_m)
@@ -224,7 +216,7 @@ async def test_a_relock_restarts_the_orbit_at_the_drone(monkeypatch: Any) -> Non
     _fresh(plugin)
     _feed(plugin, _person(track_id=9, lock_state=LOCK_LOCKED, embedding=_EMB))
     sent = len(ctx.flight.setpoints)
-    await plugin._tick()
+    await tick(plugin)
     assert plugin._recovery is None
     (goal,) = ctx.flight.setpoints[sent:]
     assert goal["kind"] == "orbit"
@@ -315,7 +307,7 @@ async def test_uncertain_keeps_following_at_reduced_feed_forward_then_recovers(
     clock.advance(0.05)
     _fresh(plugin)
     _feed(plugin, _person(track_id=7, lock_state=LOCK_UNCERTAIN, embedding=_EMB))
-    await plugin._tick()
+    await tick(plugin)
     st = _state_events(ctx)[-1]
     assert st["phase"] == PHASE_FOLLOWING and st["lock_state"] == "uncertain" and st["commanding"] is True
     assert ctx.flight.setpoints[-1]["kind"] == "follow"
@@ -323,7 +315,7 @@ async def test_uncertain_keeps_following_at_reduced_feed_forward_then_recovers(
         clock.advance(0.1)
         _fresh(plugin)
         _feed(plugin, _person(track_id=7, lock_state=LOCK_UNCERTAIN, embedding=_EMB))
-        await plugin._tick()
+        await tick(plugin)
     assert _state_events(ctx)[-1]["phase"] == PHASE_PREDICTING
 
 
@@ -336,14 +328,14 @@ async def test_uncertain_hold_never_lasts_past_the_limit(monkeypatch: Any) -> No
     clock.advance(0.05)
     _fresh(plugin)
     _feed(plugin, _person(track_id=7, lock_state=LOCK_UNCERTAIN, embedding=_EMB))
-    await plugin._tick()
+    await tick(plugin)
     st = _state_events(ctx)[-1]
     assert st["hold_reason"] == "lock-uncertain" and st["commanding"] is False
     for _ in range(31):
         clock.advance(0.1)
         _fresh(plugin)
         _feed(plugin, _person(track_id=7, lock_state=LOCK_UNCERTAIN, embedding=_EMB))
-        await plugin._tick()
+        await tick(plugin)
     assert _state_events(ctx)[-1]["phase"] == PHASE_PREDICTING
 
 
@@ -385,7 +377,7 @@ async def test_a_new_designate_while_waiting_follows_the_new_subject(monkeypatch
     clock.advance(0.05)
     _fresh(plugin)
     _feed(plugin, _person(track_id=21, lock_state=LOCK_LOCKED, embedding=_OTHER_EMB))
-    await plugin._tick()
+    await tick(plugin)
     assert _state_events(ctx)[-1]["phase"] == PHASE_FOLLOWING
     assert plugin._filter_track_id == 21 and plugin._recovery is None
 
@@ -403,8 +395,8 @@ async def test_waiting_never_relocks_on_its_own(monkeypatch: Any) -> None:
     _feed(
         plugin,
         _person(track_id=7, lock_state=LOCK_LOST),
-        _person(track_id=None, lock_state=None, embedding=_EMB),
+        _person(track_id=30, lock_state=None, embedding=_EMB),
     )
-    await plugin._tick()
+    await tick(plugin)
     assert ctx.vision.designate_calls == []
     assert _state_events(ctx)[-1]["phase"] == PHASE_AWAIT_OPERATOR

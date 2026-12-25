@@ -150,7 +150,7 @@ describe("manifest config defaults", () => {
     expect(manifestParamDefault(readFileSync(manifestPath, "utf8"), "follow_distance_m")).toBe("6");
   });
 
-  it("leaves the camera geometry unset, so the camera roster or the reference camera applies", () => {
+  it("leaves the camera geometry unset, so nothing is ranged from a camera nobody described", () => {
     const text = readFileSync(manifestPath, "utf8");
     for (const key of ["camera_hfov_deg", "mount_pitch_deg"]) {
       expect(manifestParamDefault(text, key), key).toBeUndefined();
@@ -178,8 +178,8 @@ describe("manifest 0.5 release", () => {
     expect(keys).not.toContain("reacquire_window_s");
   });
 
-  it("needs the agent with Navigation's shared state topic, ADOS time and ctx.config", () => {
-    expect(/^\s+ados_version: "([^"]+)"/m.exec(text)?.[1]).toBe(">=0.124.34");
+  it("needs the agent that reports the pilot's height above ground", () => {
+    expect(/^\s+ados_version: "([^"]+)"/m.exec(text)?.[1]).toBe(">=0.129.0");
   });
 
   it("may send commands, for the hold prompt's actions", () => {

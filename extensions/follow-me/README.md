@@ -20,15 +20,14 @@ then on the agent runs a 20 Hz loop:
 1. It reads the locked subject's box from the detection stream.
 2. It casts a ray through the box **bottom-centre** (the subject's feet)
    using a pinhole model, the flight controller's attitude at the frame's
-   exposure, and the camera mount or gimbal angles. The field of view and
-   the mount pitch come from the camera roster, carried on each detection
-   batch (`hfov_deg`, `mount_pitch_deg`). An agent that does not carry them
-   leaves them to the `camera_hfov_deg` and `mount_pitch_deg` settings, and
-   with those unset the reference front camera applies, 87° wide and 15°
-   below the nose. The tab shows which source is in use. A commanded
-   gimbal angle counts only once a gimbal has reported
-   (`MOUNT_ORIENTATION`); without one the camera is fixed and the mount
-   pitch applies.
+   exposure, and the camera's pose then: where it pointed, whether a
+   stabilised gimbal carries it, and its field of view after zoom. The
+   agent stamps that pose on each detection batch (`camera_pose`). A
+   camera whose field of view or mount pitch is missing from the camera
+   roster is not calibrated: the `camera_hfov_deg` and `mount_pitch_deg`
+   settings fill in what is missing for a fixed camera, and with neither
+   nothing is ranged and the follow does not fly. The tab shows which
+   source is in use.
 
    The attitude history is kept on the flight controller's clock
    (`time_boot_ms`), mapped onto the companion's clock by the least
@@ -39,16 +38,18 @@ then on the agent runs a 20 Hz loop:
    otherwise the mapped host stamp.
 3. It estimates the horizontal range from up to three cues, fused by
    inverse variance:
-   - **ground**: where the feet ray meets the ground. It uses the height
-     above ground from a downward rangefinder (`DISTANCE_SENSOR`,
-     orientation 25) while that reading is fresh, inside its own range and
-     the vehicle is tilted under 30 degrees. Otherwise it uses the barometric
-     height;
+   - **ground**: where the feet ray meets the ground. It uses the pilot's
+     height above ground (the `flight.height` event), trusted most while the
+     downward rangefinder reads (`rangefinder`), less while the pilot holds
+     the ground level of the last reading (`held`), and least when no reading
+     was valid this flight and the height is above the take-off point (`ekf`);
    - **box height**: the slant range to a 1.70 m subject, its error taken as
      8 % of the range. It is used only when the box clears every frame edge;
    - **lidar**: the planar scan return at the subject's bearing, from the
      optional `plugin.navigation.scan` topic. It is accepted only within
-     25 % of the other cues.
+     25 % of the other cues and where the beam, as the vehicle leans, is
+     between 0.3 m and 1.70 m above the ground: on the subject's body. Its
+     error is taken as 0.3 m.
 4. A constant-velocity Kalman filter tracks the subject's north/east position
    and velocity in the flight controller's local frame (`LOCAL_POSITION_NED`).
    The velocity estimate is capped by the subject's detector class: a
@@ -95,7 +96,7 @@ then on the agent runs a 20 Hz loop:
      ranges, where the command is still smoothed over 0.1 s), so noise does
      not swing the speed. A standing subject is followed round a fixed
      centre with no velocity, the point moving only past a 0.5 m deadband;
-   - a yaw that turns toward the latest sighting's measured bearing (the
+   - a yaw that turns toward the latest sighting (the
      estimate's bearing once no sighting is newer than 3 s) at no more than
      30°/s, with a deadband (6° round a standing subject, 2° otherwise), and
      a terrain-following height of `follow_height_m` above the ground, never
@@ -145,8 +146,8 @@ then on the agent runs a 20 Hz loop:
    under it: range noise takes half a second to a second of fixes to show
    the turn, and the vehicle about as long to stop at the pilot's profile.
    The follow height keeps the rotors at least 1 m above the subject then.
-   That floor is height above the ground under the vehicle: on barometer
-   height alone (about 1.5 m of error) or with ground rising toward the
+   That floor is height above the ground under the vehicle: on height above
+   the take-off point (about 1.5 m of error) or with ground rising toward the
    subject, the metre can be used up, and the turn-back case is proven only
    over flat ground with a rangefinder.
 
@@ -157,10 +158,11 @@ then on the agent runs a 20 Hz loop:
 
    The shortest standoff (`follow_distance_m` or `orbit_radius_m`) flown
    depends on the range the follow has, read from how far the fixes really
-   scatter about the estimate: 3 m on a measured range (a lidar or a depth
-   camera, σ 0.2 m or better), 5 m on a camera's alone, where the range
-   noise at 3-4 m sets the guard and the pilot's brake off every few
-   seconds. A shorter setting is flown farther and read back as
+   scatter about the estimate: 3 m on a measured range (σ 0.2 m or
+   better), 5 m on a camera's alone, where the range noise at 3-4 m sets
+   the guard and the pilot's brake off every few seconds. Fixes with a
+   lidar return in them are left out of that reading: the return is steady
+   whatever it came off. A shorter setting is flown farther and read back as
    `standoff_min_m`, `standoff_raised` and `standoff_reason`:
    `camera-range`, `range-unknown` (until the range is known the follow
    keeps the distance it engaged at, between the two), `subject-standing`
@@ -168,7 +170,16 @@ then on the agent runs a 20 Hz loop:
    toward a person standing still) or `closing-in` (at 0.2 m/s); a larger
    minimum applies at once. A stick nudge on the distance or radius starts
    from the one flown and stops at the minimum.
-6. Optionally, it points a gimbal at the subject.
+6. Optionally, it points the gimbal that carries the camera at the subject,
+   while a frame of the last second shows the gimbal's angle.
+
+Of its requests to the agent, the loop waits only for the goal, for at most
+0.2 s; the detection lease, the config, the read-back, a re-acquire designate
+and the gimbal run beside it, so a slow answer to one of them never costs the
+follow its pilot lease.
+
+The camera aims at the point where the latest sighting put the subject, seen
+from where the vehicle is now, for 3 s after that sighting.
 
 A lock-state safety gate stops commanding when the tracker reports the
 subject uncertain, or when the pose or the heartbeat is missing; while the
@@ -180,8 +191,16 @@ hold.
 
 Hold reasons (`hold_reason`): `inactive`, `no-lock`, `lock-uncertain`,
 `awaiting-operator`, `search-exhausted`, `predictive-search-off`,
-`pose-stale`, `fc-stale`, `fc-disarmed`, `no-range`, `lease-busy`,
-`lease-refused` and `camera-lost`. The vision engine publishes a batch for
+`pose-stale`, `fc-stale`, `fc-disarmed`, `height-unknown` (the pilot knows no
+height above ground, or stopped reporting it for over 0.5 s), `no-range`,
+`lease-busy`, `lease-refused`, `goal-refused` (the pilot or the plugin host
+does not take the goals), `camera-uncalibrated`, `gimbal-unknown` (a gimbal
+carries the camera and its angle is not known), `camera-pose-unknown` (the
+agent gave the frame no camera pose), `zoomed-in` and `zoom-unknown` (the
+follow takes the vehicle only on a lens known to be zoomed out; zooming in
+later is followed on), `confirm-subject` (see below) and `camera-lost`. While
+the lease or the goals are refused, `refusal` carries the refusing side's own
+code. The vision engine publishes a batch for
 every inferred frame, an empty one too, so `camera-lost` means no batch from
 the follow camera for more than 2 s (after the first 5 s of an activation).
 It stops the subject estimate and takes precedence over the lock reasons. A
@@ -213,13 +232,23 @@ and `hold`, never fly on the phone.
 ### Pilot lease, sticks and stopping
 
 - The lease is asked for on the first goal. If another skill holds it the
-  follow holds with `lease-busy`; any other refusal (disarmed, no guided
-  mode, a fixed-wing in forward flight) holds with `lease-refused`. Either is
-  retried once a second.
+  follow holds with `lease-busy`; any other refusal (landed, not a
+  multirotor, not ArduPilot) holds with `lease-refused`. Either is retried
+  once a second.
+- The pilot refuses the lease with `operator_hold` when the operator took the
+  vehicle (Pause, Land, Return, the sticks, an RC mode change) after switching
+  the follow on, and with `no_obstacle_data` when no obstacle sensor answers
+  and avoidance is not switched off. The follow then switches itself off, as
+  after a revoke; switching it on again flies it.
+- A goal refused because the lease is no longer this follow's drops the lease;
+  the follow asks for it again.
 - The pilot revokes the lease on a pause, a full stick takeover, land, RTH,
   an FC mode change or a control-mode change. The follow then writes
   `active=false` (every surface's skill toggle follows) and publishes
   `follow.stopped {reason}`.
+- A plugin that starts and finds the follow left on (it crashed, or the agent
+  restarted) writes `active=false` and publishes `follow.stopped` with reason
+  `restarted`: it never resumes a flight by itself.
 - While the lease is held the operator's sticks nudge the parameters:
 
   | Mode   | Right stick sideways                 | Right stick forward/back  | Left stick up/down |
@@ -299,20 +328,33 @@ longer than 3 s is handled as a loss.
   Resume after a long wait, for one) looks around the last estimate, or
   where the subject stood, with the bounded spread.
 
-  In each new batch it looks for a `person` that passes two checks:
+  In each new batch it looks for a tracked `person` that passes two checks:
   - its re-identification embedding has cosine similarity of at least
-    `reacquire_min_similarity` to the stored subject template, at least 0.08
-    ahead of any other person inside the gate;
+    `reacquire_min_similarity` to the stored subject template, rising by
+    0.005 a second since the loss up to 0.1 more, at least 0.08 ahead of any
+    other person inside the gate, and more than it has to any of the other
+    people seen while the subject was locked (the last 16 are remembered);
   - it lies within a Mahalanobis distance of 3 from the prediction, and no
     further from the last estimate than the subject can have gone.
 
-  The best match is designated with the vision engine. `follow.reacquired`
+  The same track has to be the best match in three batches in a row (a batch
+  that only looked at a crop of the frame does not count against it). It is
+  then designated with the vision engine as the operator's subject seen again,
+  so the agent keeps its estimate of the subject. `follow.reacquired`
   is announced when the engine locks that designate, naming the track it
   locked. A designate whose request failed is still treated as the search's
   own (the engine may have applied it), so its lock is announced too and is
   never taken for an operator designate. A designate the engine reports
   lost, or has not locked within 3 s, is abandoned and matching continues
-  (on newer batches only). When the budget runs out, or after the prediction
+  (on newer batches only).
+
+  With only the engine's colour histogram to compare (see below), a match
+  confirmed more than 3 s after the loss is not designated: two people in like
+  clothes look the same to it. The follow announces `follow.lost` with reason
+  `confirm_subject`, holds with `confirm-subject`, and shows who it found
+  (`candidate_track_id`, `candidate_bbox`). The operator confirms by
+  designating that person; resuming the search turns that track down for the
+  rest of the recovery. When the budget runs out, or after the prediction
   phase with `predictive_search` off, the plugin announces `follow.lost` and
   holds for the operator.
 
@@ -399,7 +441,8 @@ and then holds for the operator like Strict.
 | ------------------- | --------------------------------------------------------------- |
 | `follow.state`      | The read-back. `phase` is one of `idle`, `acquiring`, `following`, `holding`, `predicting`, `repositioning`, `searching`, `holding-await-operator`. The other fields are listed below. |
 | `follow.reacquired` | `{track_id, similarity, gap_s, mahalanobis, phase}`; `phase` is the phase the re-lock happened in. |
-| `follow.lost`       | `{track_id, reason, awaiting_operator, hold_ne}`, where `reason` is `lock_lost` (strict), `search_exhausted` or `predictive_search_off`. |
+| `follow.lost`       | `{track_id, reason, awaiting_operator, hold_ne}`, where `reason` is `lock_lost` (strict), `search_exhausted`, `predictive_search_off` or `confirm_subject` (with `candidate_track_id`). |
+| `follow.stopped`    | `{reason}`: the pilot's revoke reason, `operator_hold`, `no_obstacle_data` or `restarted`. |
 
 The other `follow.state` fields:
 
@@ -419,10 +462,10 @@ The other `follow.state` fields:
 - **Re-acquire:** `reacquire_mode`, `uncertain_mode`, `predictive_search`,
   `reacquire_remaining_s`, `search_budget_s`, `search_step`, `search_area`,
   `predicted_path_ne`, `vantage_ne`, `vantage_state`, `occluder`, `hold_ne`,
-  `operator_resume_seq`.
+  `operator_resume_seq`, `candidate_track_id`, `candidate_bbox`.
 - **Timing:** `pipeline_latency_ms`, `setpoint_rate_hz`.
 - **Lock:** `track_id`, `confidence`, `lock_state`.
-- **Commanding:** `commanding`, `hold_reason`.
+- **Commanding:** `commanding`, `hold_reason`, `refusal`.
 - **Flight controller:** `fc_armed`, `fc_guided`.
 - **Setpoints:** `distance_setpoint_m`, `height_setpoint_m`.
 - **Mode:** `follow_mode`, `follow_angle_deg`, `orbit_radius_m`, `orbit_rate_dps`,
@@ -433,8 +476,9 @@ The other `follow.state` fields:
   point, `position` for a hold, `vantage` for a search; null otherwise, or
   when the pilot or the host refused the last goal, which the follow logs as
   `follow_me_goal_refused`).
-- **Camera:** `camera_hfov_deg`, `camera_mount_pitch_deg` (negative below the
-  nose), `camera_geometry_source` (`roster`, `settings` or `default`).
+- **Camera:** `camera_hfov_deg` (after zoom), `camera_mount_pitch_deg` (where
+  the camera points, negative looks down), `camera_geometry_source` (`roster`
+  or `settings`); null while they are not known.
 - **Speed:** `outpaced`, `speed_limit_mps`.
 
 ## Configuration
@@ -446,10 +490,10 @@ Per-drone configuration (see `config-schema.json`):
 | `active`                   | `false`       | —           | Armed/disarmed (toggled by the Skill).          |
 | `follow_distance_m`        | `6`           | `3`–`30`    | Standoff distance behind the subject; under 5 m it is flown at 5 m without a measured range. |
 | `follow_height_m`          | `4`           | `3.4`–`20`  | Follow height above the ground; a lower stored value is flown at 3.4 m. |
-| `gimbal_point`             | `true`        | —           | Point a gimbal at the subject if present.       |
+| `gimbal_point`             | `true`        | —           | Point the gimbal that carries the camera at the subject. |
 | `designate_camera`         | `auto`        | —           | Camera the follow loop consumes; `auto` reads the designated subject's camera (any camera until one is designated). |
-| `camera_hfov_deg`          | unset         | `30`–`160`  | Camera horizontal field of view, where the camera roster does not give it; unset is 87°. |
-| `mount_pitch_deg`          | unset         | `0`–`90`    | Camera downward tilt below the horizon, where the camera roster does not give it; unset is 15°. |
+| `camera_hfov_deg`          | unset         | `30`–`160`  | Camera horizontal field of view, zoomed out, where the camera roster does not give it. |
+| `mount_pitch_deg`          | unset         | `0`–`90`    | Camera downward tilt below the horizon, where the camera roster does not give it. |
 | `reacquire_mode`           | `smart`       | `strict`, `smart` | What a lost lock does.                    |
 | `uncertain_mode`           | `follow`      | `follow`, `hold` | What an uncertain lock does.               |
 | `predictive_search`        | `true`        | —           | Search from a vantage point; on again at every arm. |
@@ -457,8 +501,8 @@ Per-drone configuration (see `config-schema.json`):
 | `search_radius_m`          | `12`          | `3`–`12`    | Farthest vantage point from the loss.           |
 | `search_speed_mps`         | `2`           | `0.5`–`4`   | Speed limit while repositioning.                |
 | `operator_resume_seq`      | `0`           | `≥ 0`       | Written as current + 1 to resume a search.      |
-| `reacquire_min_similarity` | `0.75`        | `0.5`–`0.99`| Appearance similarity needed to re-acquire.     |
-| `max_speed_mps`            | `6`           | `0.5`–`10`  | The follow's speed limit.                       |
+| `reacquire_min_similarity` | `0.75`        | `0.5`–`0.99`| Appearance similarity needed to re-acquire; up to 0.1 more the longer the subject is lost. |
+| `max_speed_mps`            | `6`           | `0.5`–`10`  | The follow's speed limit. Tracking is tuned to a person moving at up to 5 m/s. |
 | `follow_mode`              | `follow`      | follow, orbit | Follow at an angle, or orbit the subject.     |
 | `follow_angle_deg`         | `180`         | `0`–`355`   | Angle from the travel heading (follow mode).    |
 | `orbit_radius_m`           | `8`           | `3`–`30`    | Orbit radius; under 5 m it is flown at 5 m without a measured range. |
@@ -469,9 +513,13 @@ Per-drone configuration (see `config-schema.json`):
 
 ## Requirements
 
-- ADOS agent 0.118.0 or later: the pilot flies the vehicle; the plugin only
+- ADOS agent 0.129.0 or later: the pilot flies the vehicle; the plugin only
   sends goals under the pilot's motion lease (capability `flight.motion`).
-  A multirotor, or a VTOL in hover.
+  An ArduPilot multirotor.
+- An obstacle sensor, or avoidance switched off: the pilot refuses the follow
+  without either.
+- A calibrated camera: `fov_deg` and `mount_pitch_deg` in the camera roster, or
+  the two settings above.
 - A camera bound to the vision pipeline producing the detection stream, with
   a person detector at 6 Hz or more. While the behaviour is active the plugin
   holds a detection lease on that camera (renewed every 2 s, 6 s hold,
@@ -480,6 +528,9 @@ Per-drone configuration (see `config-schema.json`):
 - Recommended: a downward rangefinder on the flight controller for
   terrain-following height.
 - Optional: the Navigation extension's planar scan, for the lidar range cue.
+
+A runner or rider faster than 5 m/s is not tracked well whatever
+`max_speed_mps` is set to: the subject estimate caps a person's speed there.
 
 ## Build, test, pack
 

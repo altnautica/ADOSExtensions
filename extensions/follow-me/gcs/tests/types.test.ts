@@ -2,13 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { createPluginHarness } from "@altnautica/plugin-sdk/harness";
 
-import {
-  EMPTY_FOLLOW_STATE,
-  holdReasonLabelKey,
-  isStaleHold,
-  modeSummary,
-  normalizeFollowState,
-} from "../src/types";
+import { isStaleHold } from "../src/hold-reasons";
+import { EMPTY_FOLLOW_STATE, normalizeFollowState } from "../src/types";
+import { holdReasonLabelKey, modeSummary } from "../src/words";
 import enLocale from "../../locales/en.json";
 
 describe("normalizeFollowState", () => {
@@ -55,7 +51,7 @@ describe("normalizeFollowState", () => {
       ],
       target_speed_mps: 1.4,
       agl_m: 4.1,
-      agl_source: "rng",
+      agl_source: "held",
       reacquire_mode: "smart",
       reacquire_remaining_s: 18.4,
       pipeline_latency_ms: 85,
@@ -65,7 +61,7 @@ describe("normalizeFollowState", () => {
     expect(s.phase).toBe("searching");
     expect(s.rangeSigmaM).toBe(0.3);
     expect(s.rangeCues).toEqual([{ kind: "ground", rangeM: 10.1, sigmaM: 0.4 }]);
-    expect(s.aglSource).toBe("rng");
+    expect(s.aglSource).toBe("held");
     expect(s.reacquireMode).toBe("smart");
     expect(s.reacquireRemainingS).toBe(18.4);
     expect(s.pipelineLatencyMs).toBe(85);
@@ -236,10 +232,18 @@ describe("hold reasons", () => {
     "pose-stale",
     "fc-stale",
     "fc-disarmed",
+    "height-unknown",
     "no-range",
     "lease-busy",
     "lease-refused",
     "camera-lost",
+    "goal-refused",
+    "camera-uncalibrated",
+    "gimbal-unknown",
+    "camera-pose-unknown",
+    "zoom-unknown",
+    "zoomed-in",
+    "confirm-subject",
   ] as const;
 
   it("drops the retired lock-lost reason", () => {
@@ -283,8 +287,9 @@ describe("hold reasons", () => {
       "cue.ground",
       "cue.box_height",
       "cue.lidar",
-      "agl.rng",
-      "agl.baro",
+      "agl.rangefinder",
+      "agl.held",
+      "agl.ekf",
     ];
     for (const key of keys) {
       expect((enLocale as Record<string, string>)[key], key).toBeTruthy();
@@ -305,6 +310,7 @@ describe("hold reasons", () => {
     // coloured as a fault; telemetry that stopped arriving must be.
     expect(isStaleHold("pose-stale")).toBe(true);
     expect(isStaleHold("fc-stale")).toBe(true);
+    expect(isStaleHold("height-unknown")).toBe(true);
     expect(isStaleHold("fc-disarmed")).toBe(false);
     expect(isStaleHold("inactive")).toBe(false);
     expect(isStaleHold(null)).toBe(false);

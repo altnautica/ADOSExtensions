@@ -9,11 +9,12 @@ when the behaviour goes inactive or the plugin stops. An SDK without
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
 from ados.sdk.vision import BoundingBox, Detection, DetectionBatch
-from follow_fakes import _Ctx, _install_clock, _make_plugin, _Vision
+from follow_fakes import FRONT, _Ctx, _install_clock, _make_plugin, _Vision
 from follow_me.demand import HOLD_S, RENEW_S, DetectionLease
 from follow_me.state import LOCK_LOCKED
 
@@ -153,6 +154,7 @@ def _batch(camera_id: str) -> DetectionBatch:
     return DetectionBatch(
         model_id="coco-person",
         camera_id=camera_id,
+        camera_pose=FRONT,
         frame_id=1,
         ts_ms=0,
         detections=[
@@ -169,8 +171,11 @@ def _batch(camera_id: str) -> DetectionBatch:
 
 async def _step(plugin: Any, now: float) -> None:
     """One loop iteration's config read and housekeeping."""
-    await plugin._config_for_tick()
-    await plugin._housekeeping(now)
+    plugin._refresh_config(now)
+    await plugin._background.settle()
+    plugin._config_for_tick(now)
+    plugin._housekeeping(now)
+    await plugin._background.settle()
 
 
 @pytest.mark.asyncio
@@ -222,6 +227,30 @@ async def test_auto_follows_the_designated_subjects_camera(monkeypatch: Any) -> 
     clock.advance(0.05)
     await _step(plugin, clock.now)
     assert ctx.vision.requests == [("main", 6.0)]
+
+
+@pytest.mark.asyncio
+async def test_a_renewal_cut_short_by_a_stop_is_released(monkeypatch: Any) -> None:
+    clock = _install_clock(monkeypatch)
+    ctx = _ctx({"active": True, "designate_camera": "belly"})
+    granted = ctx.vision.request_detection
+
+    async def stuck(camera_id: str, hold_s: float) -> dict:
+        reply = await granted(camera_id, hold_s)
+        if hold_s > 0:
+            await asyncio.Event().wait()
+        return reply
+
+    ctx.vision.request_detection = stuck
+    plugin = _make_plugin(ctx)
+    plugin._refresh_config(clock.now)
+    await plugin._background.settle()
+    plugin._config_for_tick(clock.now)
+    plugin._housekeeping(clock.now)
+    await asyncio.sleep(0)
+    await plugin.on_stop(ctx)
+    # The engine took the lease and its answer never came.
+    assert ctx.vision.requests == [("belly", 6.0), ("belly", 0.0)]
 
 
 @pytest.mark.asyncio

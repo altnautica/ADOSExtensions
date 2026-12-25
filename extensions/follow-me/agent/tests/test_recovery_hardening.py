@@ -16,6 +16,7 @@ from follow_fakes import (
     _install_clock,
     _make_plugin,
     _state_events,
+    tick,
 )
 from follow_me.state import (
     FOLLOW_REACQUIRED_TOPIC,
@@ -28,7 +29,7 @@ from follow_me.state import (
     PHASE_REPOSITIONING,
     PHASE_SEARCHING,
 )
-from test_follow_v03 import _EMB, _feed, _follow_one, _fresh, _person
+from test_follow_v03 import _EMB, _feed, _follow_one, _fresh, _match, _person
 from test_recovery import _cfg, _lose, _plugin, _status, _step
 
 
@@ -37,14 +38,14 @@ async def _unsure_for(plugin: Any, clock: Any, seconds: float) -> None:
         clock.advance(0.1)
         _fresh(plugin)
         _feed(plugin, _person(track_id=7, lock_state=LOCK_UNCERTAIN, embedding=_EMB))
-        await plugin._tick()
+        await tick(plugin)
 
 
 async def _engine_reports(plugin: Any, clock: Any, track_id: int, lock_state: str) -> None:
     clock.advance(0.1)
     _fresh(plugin)
     _feed(plugin, _person(track_id=track_id, lock_state=lock_state, embedding=_EMB))
-    await plugin._tick()
+    await tick(plugin)
 
 
 @pytest.mark.asyncio
@@ -78,6 +79,8 @@ async def test_smart_waiting_ignores_the_engine_reconfirming_the_old_track(monke
     await _follow_one(plugin, clock)
     await _unsure_for(plugin, clock, 3.2)
     assert _state_events(ctx)[-1]["phase"] == PHASE_PREDICTING
+    await _match(plugin, clock)
+    assert len(ctx.vision.designate_calls) == 1
     await _step(plugin, clock, 5.1)
     assert _state_events(ctx)[-1]["phase"] == PHASE_AWAIT_OPERATOR
     announced = len(_events(ctx, FOLLOW_REACQUIRED_TOPIC))
@@ -105,7 +108,7 @@ async def test_a_camera_loss_while_waiting_leaves_the_operator_in_charge(monkeyp
     clock.advance(2.5)
     _fresh(plugin)
     plugin._pose.north_m += 6.0
-    await plugin._tick()
+    await tick(plugin)
     st = _state_events(ctx)[-1]
     assert st["hold_reason"] == "camera-lost"
     assert st["phase"] == PHASE_AWAIT_OPERATOR
@@ -132,7 +135,7 @@ async def test_a_camera_loss_mid_search_holds_and_the_search_goes_on_after(monke
     for _ in range(6):
         clock.advance(1.0)
         _fresh(plugin)
-        await plugin._tick()
+        await tick(plugin)
     st = _state_events(ctx)[-1]
     assert st["hold_reason"] == "camera-lost" and st["commanding"] is False
     # Frames come back: the recovery picks up where it was, never a follow.
@@ -155,16 +158,13 @@ async def test_a_designate_that_locks_after_the_budget_ran_out_is_not_followed(
     plugin = _plugin(ctx)
     clock = _install_clock(monkeypatch)
     await _lose(plugin, clock)
-    clock.advance(0.3)
-    _fresh(plugin)
-    _feed(plugin, _person(track_id=None, lock_state=None, embedding=_EMB))
-    await plugin._tick()
+    await _match(plugin, clock)
     assert len(ctx.vision.designate_calls) == 1
     # The budget runs out before the engine confirms the designate.
     clock.advance(4.8)
     _fresh(plugin)
     _feed(plugin)
-    await plugin._tick()
+    await tick(plugin)
     assert _state_events(ctx)[-1]["phase"] == PHASE_AWAIT_OPERATOR
     await _engine_reports(plugin, clock, 9, LOCK_LOCKED)
     assert _state_events(ctx)[-1]["phase"] == PHASE_AWAIT_OPERATOR
@@ -254,7 +254,7 @@ async def test_the_hover_height_is_latched_too(monkeypatch: Any) -> None:
     clock.advance(0.05)
     _fresh(plugin)
     plugin._pose.down_m -= 1.5
-    await plugin._tick()
+    await tick(plugin)
     assert ctx.flight.setpoints[-1]["d"] == latched
 
 
@@ -286,14 +286,13 @@ async def test_a_designate_the_engine_loses_lets_matching_continue(monkeypatch: 
     plugin = _plugin(ctx)
     clock = _install_clock(monkeypatch)
     await _lose(plugin, clock)
-    clock.advance(0.3)
-    _fresh(plugin)
-    _feed(plugin, _person(track_id=None, lock_state=None, embedding=_EMB))
-    await plugin._tick()
+    await _match(plugin, clock)
     assert len(ctx.vision.designate_calls) == 1
-    # The engine loses the designate: it is abandoned and the same batch is
-    # matched again at once.
+    # The engine loses the designate: it is abandoned, and the next track that
+    # matches is designated.
     await _engine_reports(plugin, clock, 9, LOCK_LOST)
+    assert plugin._recovery.designated is False
+    await _match(plugin, clock, track_id=31)
     assert len(ctx.vision.designate_calls) == 2
     assert 9 in plugin._recovery.excluded_tracks
     # Nothing has locked, so nothing is announced.
@@ -309,10 +308,7 @@ async def test_a_designate_that_never_locks_lets_matching_continue(monkeypatch: 
     plugin = _plugin(ctx)
     clock = _install_clock(monkeypatch)
     await _lose(plugin, clock)
-    clock.advance(0.3)
-    _fresh(plugin)
-    _feed(plugin, _person(track_id=None, lock_state=None, embedding=_EMB))
-    await plugin._tick()
+    await _match(plugin, clock)
     await _step(plugin, clock, 2.5)
     assert plugin._recovery.designated is True
     await _step(plugin, clock, 0.6)
@@ -330,10 +326,7 @@ async def test_an_unsure_designate_is_given_time_and_not_announced_without_a_loc
     plugin = _plugin(ctx)
     clock = _install_clock(monkeypatch)
     await _lose(plugin, clock)
-    clock.advance(0.3)
-    _fresh(plugin)
-    _feed(plugin, _person(track_id=None, lock_state=None, embedding=_EMB))
-    await plugin._tick()
+    await _match(plugin, clock)
     # The engine is unsure of its designate for a while: not abandoned.
     for _ in range(25):
         await _engine_reports(plugin, clock, 9, LOCK_UNCERTAIN)
@@ -358,10 +351,7 @@ async def test_a_designate_whose_request_failed_still_relocks_announced(monkeypa
         raise TimeoutError("request timed out")
 
     ctx.vision.designate_track = _timeout  # type: ignore[method-assign]
-    clock.advance(0.3)
-    _fresh(plugin)
-    _feed(plugin, _person(track_id=None, lock_state=None, embedding=_EMB))
-    await plugin._tick()
+    await _match(plugin, clock)
     # The engine applied it anyway (fresh id 9) and locks it: that is this
     # recovery's re-lock, announced, on the same subject filter.
     filt = plugin._filter
@@ -384,12 +374,10 @@ async def test_the_person_actually_relocked_is_announced(monkeypatch: Any) -> No
         return {"designated": True, "track_id": next(ids), "camera_id": "uvc-0"}
 
     ctx.vision.designate_track = _designate  # type: ignore[method-assign]
-    clock.advance(0.3)
-    _fresh(plugin)
-    _feed(plugin, _person(track_id=None, lock_state=None, embedding=_EMB))
-    await plugin._tick()
-    # The engine loses designate 9 at once (and the same batch designates 11).
+    await _match(plugin, clock)
+    # The engine loses designate 9 at once; the next match is designated as 11.
     await _engine_reports(plugin, clock, 9, LOCK_LOST)
+    await _match(plugin, clock, track_id=31)
     await _engine_reports(plugin, clock, 11, LOCK_LOCKED)
     assert _state_events(ctx)[-1]["phase"] == PHASE_FOLLOWING
     (ev,) = _events(ctx, FOLLOW_REACQUIRED_TOPIC)
@@ -405,10 +393,7 @@ async def test_a_resume_still_never_adopts_an_abandoned_designate(monkeypatch: A
     plugin = _plugin(ctx)
     clock = _install_clock(monkeypatch)
     await _lose(plugin, clock)
-    clock.advance(0.3)
-    _fresh(plugin)
-    _feed(plugin, _person(track_id=None, lock_state=None, embedding=_EMB))
-    await plugin._tick()
+    await _match(plugin, clock)
     assert len(ctx.vision.designate_calls) == 1
     # Later designates are refused, so only that first one can be in play.
     ctx.vision._designate_result = {"designated": False}
@@ -434,10 +419,7 @@ async def test_a_resume_does_not_match_a_batch_seen_before_it(monkeypatch: Any) 
     plugin = _plugin(ctx)
     clock = _install_clock(monkeypatch)
     await _lose(plugin, clock)
-    clock.advance(0.3)
-    _fresh(plugin)
-    _feed(plugin, _person(track_id=None, lock_state=None, embedding=_EMB))
-    await plugin._tick()
+    await _match(plugin, clock)
     assert len(ctx.vision.designate_calls) == 1
     await _step(plugin, clock, 4.8)
     assert _state_events(ctx)[-1]["phase"] == PHASE_AWAIT_OPERATOR
@@ -461,10 +443,7 @@ async def test_gap_counts_from_the_loss_after_a_resume(monkeypatch: Any) -> None
     await ctx.config.set("operator_resume_seq", 1)
     await _step(plugin, clock, 1.1)
     assert _state_events(ctx)[-1]["phase"] == PHASE_PREDICTING
-    clock.advance(0.1)
-    _fresh(plugin)
-    _feed(plugin, _person(track_id=None, lock_state=None, embedding=_EMB))
-    await plugin._tick()
+    await _match(plugin, clock)
     await _engine_reports(plugin, clock, 9, LOCK_LOCKED)
     (ev,) = _events(ctx, FOLLOW_REACQUIRED_TOPIC)
     assert ev["gap_s"] > 6.0

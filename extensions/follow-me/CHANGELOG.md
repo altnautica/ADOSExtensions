@@ -6,6 +6,34 @@ uses independent semantic versioning per extension.
 
 ## [Unreleased]
 
+### Changed
+
+- The follow flies on the pilot's height above ground instead of working out its own. When the downward rangefinder drops out, the pilot holds the ground level it last read, so the drone keeps its height over ground that is higher than the take-off point instead of descending toward it. The report names the source: rangefinder, last ground reading, or above the take-off point. Needs agent 0.129.0 or later.
+- With no height above ground from the pilot the follow holds and says so ("Height above ground unknown").
+
+- The camera's pose comes from the agent with every frame: where it pointed, whether a stabilised gimbal carries it, and its field of view after zoom. A gimbal or a zoomed lens no longer puts the subject at the wrong distance. The follow points a gimbal only while the gimbal reports its angle.
+- A camera without a field of view and a mount pitch, in the camera roster or in the settings, is not calibrated: the follow says so and does not fly. It used to assume an 87° camera 15° below the nose.
+- The follow takes the drone only on a lens known to be zoomed out.
+- A person is followed again after a loss only when they are the match in three frames in a row. The likeness asked for rises with the time since the loss, and the other people seen during the follow are never taken for the subject.
+- With only colours to compare, a match found more than 3 s after the loss is shown to the operator, who confirms it by picking the person or searches on.
+- A LiDAR return counts only where the beam is on the subject's body, with an error of 0.3 m, and no longer lets the drone come closer than 5 m.
+- The follow switches off with `no_obstacle_data` when the pilot refuses it for want of an obstacle sensor.
+- Multirotors on ArduPilot only: the pilot refuses the follow on anything else, and the manifest no longer lists PX4 or VTOL.
+- The speed setting says that tracking is tuned to a person moving at up to 5 m/s.
+
+### Added
+
+- `follow.state` carries the refusing side's own code (`refusal`) and the person the operator is asked to confirm (`candidate_track_id`, `candidate_bbox`).
+
+### Fixed
+
+- A follow left on when the plugin restarts is switched off and announced (`follow.stopped`, reason `restarted`). It no longer takes the drone back by itself.
+- When the operator has taken the drone after switching the follow on, the follow switches off instead of asking the pilot for the drone every second.
+- After a smart re-acquire the agent keeps its estimate of the subject, so the drone follows on it and on the operator's phone position as before the loss.
+- A slow vision engine or config read no longer costs the follow the drone: the loop waits only for its goal, for at most 0.2 s.
+- `commanding` is false while the pilot or the host refuses the goals. A lease that is no longer the follow's is dropped and asked for again.
+- The camera keeps aiming at the subject's last seen place while the drone moves, not along the compass bearing it was seen on.
+
 ## [0.8.0] - 2026-12-23
 
 ### Added

@@ -26,27 +26,28 @@ _TAP_TO_COMMAND_S = 0.2
 
 @pytest.mark.asyncio
 async def test_a_designation_commands_before_the_next_batch(monkeypatch: Any) -> None:
-    # The handling of every batch and tick, timed on the wall clock.
+    # The processing cost of every batch and tick, in CPU time: a busy test
+    # machine must not count as the plugin being slow.
     spent: list[float] = []
 
     def timed(fn: Any) -> Any:
         if inspect.iscoroutinefunction(fn):
 
             async def wrapper(self: Any, *a: Any, **k: Any) -> Any:
-                t0 = time.perf_counter()
+                t0 = time.thread_time()
                 try:
                     return await fn(self, *a, **k)
                 finally:
-                    spent.append(time.perf_counter() - t0)
+                    spent.append(time.thread_time() - t0)
 
         else:
 
             def wrapper(self: Any, *a: Any, **k: Any) -> Any:
-                t0 = time.perf_counter()
+                t0 = time.thread_time()
                 try:
                     return fn(self, *a, **k)
                 finally:
-                    spent.append(time.perf_counter() - t0)
+                    spent.append(time.thread_time() - t0)
 
         return wrapper
 

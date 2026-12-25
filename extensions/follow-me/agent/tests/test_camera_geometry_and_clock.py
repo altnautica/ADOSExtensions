@@ -1,9 +1,9 @@
 """Camera geometry from the detection batches, attitude on the flight
 controller's clock, frames at their exposure, and the camera-lost hold.
 
-The projection needs the follow camera's field of view and mount tilt: from
-the camera roster on the vision engine's batches, else the operator's
-settings, else the reference camera. A box is
+The projection needs where the follow camera pointed and how wide it saw: the
+pose the agent stamps on each batch, with the operator's settings filling what
+the camera roster does not give, and nothing assumed beyond that. A box is
 projected through the attitude at its frame's exposure, and the attitude
 history is kept on the flight controller's clock so a MAVLink delivery stall
 does not stamp a whole burst of samples at one arrival instant.
@@ -16,28 +16,32 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from ados.sdk.vision import BoundingBox, Detection
+from ados.sdk.vision import BoundingBox, CameraPose, Detection
 from follow_fakes import (
+    FRONT,
+    camera_pose,
     _attitude,
     _Ctx,
-    _global_position,
     _install_clock,
     _local_position,
     _make_plugin,
+    _pilot_height,
     _spy_projection,
     _state_events,
+    tick,
 )
 
-from follow_me.camera import DEFAULT_GEOMETRY, configured_geometry, geometry_of
+from follow_me.camera import follow_camera, zoomed_hfov_deg
 from follow_me.state import LOCK_LOCKED, FollowConfig
 
 _W, _H = 1280, 720
 _WALKER = BoundingBox(x=615.0, y=250.0, width=55.0, height=138.0)
 
 
-def _batch(ts_ms: int, *, detections: list[Any] | None = None, **extra: Any) -> Any:
-    """A follow-camera detection batch; ``extra`` carries the optional
-    camera fields an older SDK class does not declare."""
+def _batch(
+    ts_ms: int, *, detections: list[Any] | None = None, camera: CameraPose | None = FRONT, **extra: Any
+) -> Any:
+    """A follow-camera detection batch."""
     return SimpleNamespace(
         model_id="coco-person",
         camera_id="uvc-0",
@@ -46,6 +50,7 @@ def _batch(ts_ms: int, *, detections: list[Any] | None = None, **extra: Any) -> 
         detections=detections if detections is not None else [],
         frame_width=_W,
         frame_height=_H,
+        camera_pose=camera,
         **extra,
     )
 
@@ -62,13 +67,13 @@ def _locked(bbox: BoundingBox = _WALKER) -> Detection:
 
 def _pose(plugin: Any) -> None:
     plugin._on_local_position(_local_position(0.0, 0.0, -2.5))
-    plugin._on_global_position(_global_position(12.0, 77.0, 2.5))
+    _pilot_height(plugin, 2.5)
 
 
 def _measure(plugin: Any, now: float) -> None:
     s = plugin._sighting
     assert s is not None
-    plugin._measure_sighting(FollowConfig(), now, s.bbox)
+    plugin._measure_sighting(now, s.bbox)
 
 
 # -- (a) geometry from the batch --------------------------------------------
@@ -89,91 +94,81 @@ def _state(plugin: Any, cfg: FollowConfig, now: float) -> dict[str, Any]:
 
 # The operator's settings: a belly camera, wide and straight down.
 _SETTINGS = FollowConfig(camera_hfov_deg=120.0, mount_pitch_deg=90.0)
+_UNCALIBRATED = camera_pose(None, None, hfov_deg=None, calibrated=False)
 
 
-def test_the_projection_uses_the_batch_camera_geometry(monkeypatch: Any) -> None:
+def _seen_through(plugin: Any, clock: Any, camera: CameraPose | None, cfg: FollowConfig) -> dict[str, Any]:
+    """Measure one box seen through ``camera``; the read-back after it."""
+    plugin._cfg = cfg
+    plugin._on_attitude(_attitude(0.0, 0.0, 0.0))
+    _pose(plugin)
+    plugin._on_batch(_batch(int(clock.now * 1000.0), detections=[_locked()], camera=camera))
+    _measure(plugin, clock.now)
+    return _state(plugin, cfg, clock.now)
+
+
+def test_a_calibrated_camera_wins_over_the_settings(monkeypatch: Any) -> None:
     clock = _install_clock(monkeypatch)
     captured = _spy_projection(monkeypatch)
     plugin = _make_plugin(_Ctx())
-    # The roster on the batch wins over the settings.
-    plugin._cfg = _SETTINGS
-    plugin._on_attitude(_attitude(0.0, 0.0, 0.0))
-    _pose(plugin)
-    # Roster sign: negative is below the nose. The projection's tilt is
-    # positive down.
-    plugin._on_batch(
-        _batch(
-            int(clock.now * 1000.0),
-            detections=[_locked()],
-            hfov_deg=60.0,
-            mount_pitch_deg=-20.0,
-        )
-    )
-    _measure(plugin, clock.now)
+    state = _seen_through(plugin, clock, camera_pose(-20.0, hfov_deg=60.0), _SETTINGS)
     assert captured["horizontal_fov_deg"] == pytest.approx(60.0)
-    assert captured["mount_pitch_deg"] == pytest.approx(20.0)
-    state = _state(plugin, _SETTINGS, clock.now)
+    assert captured["camera_pitch_deg"] == pytest.approx(-20.0)
     assert state["camera_hfov_deg"] == pytest.approx(60.0)
     assert state["camera_mount_pitch_deg"] == pytest.approx(-20.0)
     assert state["camera_geometry_source"] == "roster"
 
 
-def test_a_batch_without_geometry_falls_back_to_the_reference_front_camera(
-    monkeypatch: Any,
+def test_the_settings_calibrate_a_camera_the_roster_does_not(monkeypatch: Any) -> None:
+    clock = _install_clock(monkeypatch)
+    captured = _spy_projection(monkeypatch)
+    plugin = _make_plugin(_Ctx())
+    state = _seen_through(plugin, clock, _UNCALIBRATED, _SETTINGS)
+    assert captured["horizontal_fov_deg"] == pytest.approx(120.0)
+    assert captured["camera_pitch_deg"] == pytest.approx(-90.0)
+    assert state["camera_geometry_source"] == "settings"
+
+
+@pytest.mark.parametrize(
+    ("camera", "refusal"),
+    [
+        (_UNCALIBRATED, "camera-uncalibrated"),
+        (None, "camera-pose-unknown"),
+        (camera_pose(None, None, gimbal=True, stabilised=True), "gimbal-unknown"),
+        (camera_pose(hfov_deg=None, zoom=None), "zoom-unknown"),
+    ],
+)
+def test_nothing_is_ranged_through_a_camera_that_is_not_known(
+    monkeypatch: Any, camera: CameraPose | None, refusal: str
 ) -> None:
     clock = _install_clock(monkeypatch)
     captured = _spy_projection(monkeypatch)
     plugin = _make_plugin(_Ctx())
-    plugin._on_attitude(_attitude(0.0, 0.0, 0.0))
-    _pose(plugin)
-    plugin._on_batch(_batch(int(clock.now * 1000.0), detections=[_locked()]))
-    _measure(plugin, clock.now)
-    assert captured["horizontal_fov_deg"] == pytest.approx(87.0)
-    assert captured["mount_pitch_deg"] == pytest.approx(15.0)
-    state = _state(plugin, FollowConfig(), clock.now)
-    assert state["camera_hfov_deg"] == pytest.approx(87.0)
-    assert state["camera_mount_pitch_deg"] == pytest.approx(-15.0)
-    assert state["camera_geometry_source"] == "default"
+    state = _seen_through(plugin, clock, camera, FollowConfig())
+    assert captured == {}
+    assert plugin._last_fix is None and not plugin._filter.initialized
+    assert plugin._camera.range_refusal() == refusal
+    assert plugin._predicted_bbox(clock.now, [8.0, 0.0]) is None
+    if refusal != "zoom-unknown":
+        assert state["camera_mount_pitch_deg"] is None
 
 
-def test_a_batch_without_geometry_projects_with_the_settings(monkeypatch: Any) -> None:
-    clock = _install_clock(monkeypatch)
-    captured = _spy_projection(monkeypatch)
-    plugin = _make_plugin(_Ctx())
-    plugin._cfg = _SETTINGS
-    plugin._on_attitude(_attitude(0.0, 0.0, 0.0))
-    _pose(plugin)
-    plugin._on_batch(_batch(int(clock.now * 1000.0), detections=[_locked()]))
-    _measure(plugin, clock.now)
-    assert captured["horizontal_fov_deg"] == pytest.approx(120.0)
-    assert captured["mount_pitch_deg"] == pytest.approx(90.0)
-    state = _state(plugin, _SETTINGS, clock.now)
-    assert state["camera_hfov_deg"] == pytest.approx(120.0)
-    assert state["camera_mount_pitch_deg"] == pytest.approx(-90.0)
-    assert state["camera_geometry_source"] == "settings"
+def test_the_settings_never_stand_in_for_a_silent_gimbal() -> None:
+    silent = camera_pose(None, None, hfov_deg=None, calibrated=False, gimbal=True, stabilised=True)
+    camera = follow_camera(SimpleNamespace(camera_pose=silent), _SETTINGS)
+    assert not camera.usable and camera.source is None
 
 
-def test_the_settings_override_the_default_and_unset_keeps_it() -> None:
-    cfg = FollowConfig.resolve({"camera_hfov_deg": 50.0}, {"mount_pitch_deg": 40.0})
-    assert cfg.camera_hfov_deg == 50.0
-    assert cfg.mount_pitch_deg == 40.0
-    geometry = configured_geometry(cfg)
-    assert (geometry.hfov_deg, geometry.mount_pitch_deg) == (50.0, -40.0)
-    assert geometry.source == "settings"
-    unset = FollowConfig.resolve({}, {})
-    assert unset.camera_hfov_deg is None and unset.mount_pitch_deg is None
-    assert configured_geometry(unset) == DEFAULT_GEOMETRY
-    # Before any batch the read-back already reports the settings.
-    plugin = _make_plugin(_Ctx())
-    state = _state(plugin, cfg, 0.0)
-    assert state["camera_hfov_deg"] == pytest.approx(50.0)
-    assert state["camera_geometry_source"] == "settings"
-
-
-def test_a_partial_roster_fills_from_the_settings_and_reports_them() -> None:
-    geometry = geometry_of(SimpleNamespace(hfov_deg=70.0), configured_geometry(_SETTINGS))
-    assert (geometry.hfov_deg, geometry.mount_pitch_deg) == (70.0, -90.0)
-    assert geometry.source == "settings"
+def test_one_setting_completes_a_half_calibrated_camera() -> None:
+    half = camera_pose(None, None, hfov_deg=70.0, calibrated=False)
+    cfg = FollowConfig.resolve({}, {"mount_pitch_deg": 40.0})
+    camera = follow_camera(SimpleNamespace(camera_pose=half), cfg)
+    assert (camera.hfov_deg, camera.pitch_deg, camera.yaw_deg) == (70.0, -40.0, 0.0)
+    assert camera.usable and camera.source == "settings"
+    # The setting is the lens zoomed out.
+    zoomed = camera_pose(None, None, hfov_deg=None, calibrated=False, zoom=2.0)
+    camera = follow_camera(SimpleNamespace(camera_pose=zoomed), _SETTINGS)
+    assert camera.hfov_deg == pytest.approx(zoomed_hfov_deg(120.0, 2.0)) == pytest.approx(81.787, abs=1e-3)
 
 
 # -- (b) attitude on the FC clock through a delivery stall -------------------
@@ -311,29 +306,29 @@ def test_a_silent_follow_camera_holds_camera_lost(monkeypatch: Any) -> None:
         return _state_events(ctx)[-1]["hold_reason"]
 
     async def run() -> None:
-        await plugin._tick()
+        await tick(plugin)
         # Inside the start grace: no camera-lost even with no batch yet.
         clock.advance(4.0)
-        await plugin._tick()
+        await tick(plugin)
         assert reason() != "camera-lost"
         clock.advance(1.5)
-        await plugin._tick()
+        await tick(plugin)
         assert reason() == "camera-lost"
         assert _state_events(ctx)[-1]["phase"] == "acquiring"
         # A batch (even an empty one) clears it.
         plugin._on_batch(_batch(int(clock.now * 1000.0)))
         clock.advance(0.05)
-        await plugin._tick()
+        await tick(plugin)
         assert reason() != "camera-lost"
         # 1.9 s of silence is not lost yet; past 2 s it is.
         clock.advance(1.85)
-        await plugin._tick()
+        await tick(plugin)
         assert reason() != "camera-lost"
         clock.advance(0.2)
-        await plugin._tick()
+        await tick(plugin)
         assert reason() == "camera-lost"
         clock.advance(0.5)
-        await plugin._tick()
+        await tick(plugin)
         assert reason() == "camera-lost"
 
     asyncio.run(run())

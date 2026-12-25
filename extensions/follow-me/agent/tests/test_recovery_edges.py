@@ -17,6 +17,7 @@ from follow_fakes import (
     _install_clock,
     _local_position,
     _state_events,
+    tick,
 )
 from follow_me.predict import predict_target, search_ellipse
 from follow_me.search import SearchBudget, search_hypotheses, search_steps
@@ -213,7 +214,7 @@ async def test_an_operator_designate_mid_search_follows_the_new_subject(monkeypa
     clock.advance(0.1)
     _fresh(plugin)
     _feed(plugin, _person(track_id=21, lock_state=LOCK_LOCKED, embedding=_OTHER_EMB))
-    await plugin._tick()
+    await tick(plugin)
     assert _state_events(ctx)[-1]["phase"] == PHASE_FOLLOWING
     assert plugin._filter_track_id == 21 and plugin._recovery is None
     assert _events(ctx, FOLLOW_REACQUIRED_TOPIC) == []
@@ -254,7 +255,7 @@ async def test_a_loss_before_any_range_waits_for_the_operator(monkeypatch: Any) 
     _fresh(plugin)
     _feed(plugin, _person(track_id=7, lock_state=LOCK_LOCKED, embedding=_EMB))
     _feed(plugin, _person(track_id=7, lock_state=LOCK_LOST))
-    await plugin._tick()
+    await tick(plugin)
     assert not plugin._filter.initialized
     st = _state_events(ctx)[-1]
     assert st["phase"] == PHASE_AWAIT_OPERATOR and st["hold_reason"] == "awaiting-operator"
@@ -268,14 +269,14 @@ async def test_a_stale_pose_mid_search_holds_and_the_budget_still_runs(monkeypat
     await _lose(plugin, clock)
     clock.advance(1.0)
     _arm_guided(plugin)
-    await plugin._tick()
+    await tick(plugin)
     st = _state_events(ctx)[-1]
     assert st["phase"] == PHASE_PREDICTING and st["commanding"] is False
     assert st["hold_reason"] == "pose-stale"
     clock.advance(4.2)
     _arm_guided(plugin)
     _feed(plugin)
-    await plugin._tick()
+    await tick(plugin)
     assert _state_events(ctx)[-1]["hold_reason"] == "search-exhausted"
 
 
@@ -327,6 +328,6 @@ async def test_an_ekf_position_reset_shifts_the_subject_and_the_hold_point(monke
     assert (after[0], after[1]) == pytest.approx((before[0] + 5.0, before[1] + 3.0))
     clock.advance(0.05)
     _arm_guided(plugin)
-    await plugin._tick()
+    await tick(plugin)
     sp = ctx.flight.setpoints[-1]
     assert (sp["n"], sp["e"], sp["d"]) == pytest.approx((5.0, 3.0, -21.0))

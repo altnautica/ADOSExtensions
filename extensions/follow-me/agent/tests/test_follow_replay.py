@@ -1,9 +1,10 @@
 """Replay of a recorded simulated follow flight through the plugin.
 
 The fixture (``fixtures/follow_replay_mine_drift.json``) holds a follow in a
-5 m mine drift: the flight controller's ATTITUDE, LOCAL_POSITION_NED and
-downward rangefinder, every detector batch with its arrival and its frame's
-exposure on the same clock, and the simulator's true bearing and range from
+5 m mine drift: the flight controller's ATTITUDE and LOCAL_POSITION_NED, the
+height above ground its downward rangefinder read, every detector batch with
+its arrival and its frame's exposure on the same clock, and the simulator's
+true bearing and range from
 the vehicle to the subject. The plugin runs on the bench's configuration (a
 fixed camera 87° wide, 15° below the nose, gimbal pointing left on), fed in
 time order, ticking at its own 20 Hz.
@@ -30,14 +31,15 @@ from typing import Any
 import pytest
 from ados.sdk.vision import BoundingBox, Detection, DetectionBatch
 from follow_fakes import (
+    FRONT,
     _arm_guided,
     _attitude,
     _Ctx,
-    _distance_sensor,
-    _global_position,
     _install_clock,
     _local_position,
     _make_plugin,
+    _pilot_height,
+    tick,
 )
 from follow_me.standoff import APPROACH_DECEL_MPS2, APPROACH_GAIN_PER_S, sqrt_law
 from follow_me.state import FOLLOW_STATE_TOPIC
@@ -100,12 +102,11 @@ async def _replay(monkeypatch: Any) -> _Replay:
             (t, 0, lambda n=n, e=e, d=d, vn=vn, ve=ve: plugin._on_local_position(_local_position(n, e, d, vn, ve)))
         )
     for t, m in data["rangefinder"]:
-        events.append((t, 0, lambda m=m: plugin._on_distance_sensor(_distance_sensor(m))))
-    for t, alt in data["global_position"]:
-        events.append((t, 0, lambda alt=alt: plugin._on_global_position(_global_position(12.0, 77.0, alt))))
+        events.append((t, 0, lambda m=m: _pilot_height(plugin, m)))
     for rx, exposure_ms, frame_id, dets in data["batches"]:
         batch = DetectionBatch(
             model_id="person",
+            camera_pose=FRONT,
             camera_id="main",
             frame_id=frame_id,
             ts_ms=exposure_ms,
@@ -144,7 +145,7 @@ async def _replay(monkeypatch: Any) -> _Replay:
         _arm_guided(plugin)
         sent = len(ctx.flight.setpoints)
         published = len(ctx.events.published)
-        await plugin._tick()
+        await tick(plugin)
         for goal in ctx.flight.setpoints[sent:]:
             replay.goals.append((t, frame, goal))
         for topic, payload in ctx.events.published[published:]:

@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any
 
+import pytest
+
 from follow_me.reacquire import (
+    CONFIRM_BATCHES,
+    MAX_OTHERS,
     Embedding,
+    MatchStreak,
+    OthersSeen,
     best_candidate,
     blend_template,
     embedding_of,
+    required_similarity,
     similarity,
     template_may_update,
 )
@@ -22,6 +30,7 @@ class _Det:
     bbox: Any
     class_label: str = "person"
     confidence: float = 0.9
+    track_id: int | None = 30
     attributes: dict[str, Any] | None = field(default=None)
 
 
@@ -30,13 +39,16 @@ def _det(vec: list[float] | None, *, label: str = "person", model: str = "osnet"
     return _Det(bbox=x, class_label=label, attributes=attrs)
 
 
-def _pick(dets: list[_Det], template: Embedding | None, gate_d: dict[float, float]) -> Any:
+def _pick(
+    dets: list[_Det], template: Embedding | None, gate_d: dict[float, float], **over: Any
+) -> Any:
     return best_candidate(
         dets,
         template=template,
         min_similarity=0.75,
         measure=lambda bbox: (float(bbox), 0.0, _COV),
         gate=lambda n, e, cov: gate_d.get(n, 0.0),
+        **over,
     )
 
 
@@ -101,3 +113,59 @@ def test_template_updates_only_on_a_solid_unambiguous_lock() -> None:
     # Another person overlapping the subject's box: the crop mixes two people.
     assert not template_may_update(lock_state="locked", confidence=0.9, occlusion_hint=None, others_near=1)
     assert not template_may_update(lock_state="locked", confidence=0.9, occlusion_hint=0.5, others_near=0)
+
+
+def test_the_likeness_asked_for_rises_with_the_time_lost_up_to_a_limit() -> None:
+    assert required_similarity(0.75, 0.0) == 0.75
+    assert required_similarity(0.75, 10.0) == pytest.approx(0.80)
+    assert required_similarity(0.75, 20.0) == pytest.approx(0.85)
+    assert required_similarity(0.75, 60.0) == pytest.approx(0.85)
+    # Never past what a real match can reach, and never under the setting.
+    assert required_similarity(0.95, 60.0) == pytest.approx(0.99)
+    assert required_similarity(0.99, 60.0) == 0.99
+
+
+def test_someone_who_looks_like_another_person_seen_is_not_the_subject() -> None:
+    template = Embedding("osnet", (1.0, 0.0, 0.0))
+    others = OthersSeen()
+    others.add(Embedding("osnet", (0.8, 0.6, 0.0)))
+    # Alike enough to the subject on its own, but nearer to the bystander.
+    bystander = _det([0.82, 0.57, 0.0])
+    assert _pick([bystander], template, {}).detection is bystander
+    assert _pick([bystander], template, {}, others=others) is None
+    # The subject is nearer to itself than to the bystander.
+    assert _pick([_det([0.99, 0.1, 0.0])], template, {}, others=others) is not None
+    # Another model's memories compare with nothing.
+    colours = OthersSeen()
+    colours.add(Embedding("histogram", (0.8, 0.6, 0.0)))
+    assert _pick([bystander], template, {}, others=colours) is not None
+
+
+def test_the_others_seen_are_few_and_each_person_once() -> None:
+    others = OthersSeen()
+    for _ in range(50):
+        others.add(Embedding("osnet", (0.6, 0.8, 0.0)))
+    assert len(others._seen) == 1
+    for k in range(3 * MAX_OTHERS):
+        a = k * 0.4
+        others.add(Embedding("osnet", (math.cos(a), math.sin(a), 0.0)))
+    assert len(others._seen) <= MAX_OTHERS
+
+
+def test_an_untracked_box_or_a_track_the_operator_turned_down_never_matches() -> None:
+    template = Embedding("osnet", (1.0, 0.0, 0.0))
+    d = _det([1.0, 0.0, 0.0])
+    assert _pick([d], template, {}).track_id == 30
+    assert _pick([d], template, {}, rejected={30}) is None
+    d.track_id = None
+    assert _pick([d], template, {}) is None
+
+
+def test_a_match_takes_batches_in_a_row_of_one_track() -> None:
+    streak = MatchStreak()
+    assert CONFIRM_BATCHES == 3
+    assert [streak.note(t) for t in (30, 30, 30, 30)] == [False, False, True, True]
+    # Another person, or nobody, starts the count over.
+    assert [streak.note(t) for t in (31, 31, 30, 30, None, 30, 30, 30)] == [
+        False, False, False, False, False, False, False, True,
+    ]

@@ -23,7 +23,11 @@ from follow_me.state import (
     LOCK_LOST,
     LOCK_UNCERTAIN,
 )
+from ados.sdk.vision import CameraPose
+
 from follow_fakes import (
+    camera_pose,
+    _see_camera,
     _Ctx,
     _heartbeat,
     _level_pose,
@@ -31,6 +35,7 @@ from follow_fakes import (
     _make_plugin,
     _seed_lock,
     _state_events,
+    tick,
 )
 
 
@@ -56,7 +61,7 @@ async def test_locked_and_active_sends_a_setpoint() -> None:
 
     _seed_lock(plugin, track_id=7, lock_state=LOCK_LOCKED)
 
-    await plugin._tick()
+    await tick(plugin)
 
     assert ctx.flight.setpoints, "a locked, active follow must emit a setpoint"
     states = _state_events(ctx)
@@ -80,7 +85,7 @@ async def test_uncertain_lock_sends_no_setpoint() -> None:
 
     _seed_lock(plugin, track_id=7, lock_state=LOCK_UNCERTAIN)
 
-    await plugin._tick()
+    await tick(plugin)
 
     assert not ctx.flight.setpoints, "uncertain lock must not command the FC"
     states = _state_events(ctx)
@@ -104,7 +109,7 @@ async def test_lost_lock_sends_no_setpoint_and_drops_lock() -> None:
 
     _seed_lock(plugin, track_id=7, lock_state=LOCK_LOST)
 
-    await plugin._tick()
+    await tick(plugin)
 
     assert not ctx.flight.setpoints, "lost lock must not command the FC"
     states = _state_events(ctx)
@@ -130,7 +135,7 @@ async def test_coast_window_expiry_is_treated_as_lost() -> None:
     # Seen far enough in the past that the coast window has elapsed.
     _seed_lock(plugin, track_id=7, lock_state=LOCK_LOCKED, aged=True)
 
-    await plugin._tick()
+    await tick(plugin)
 
     assert not ctx.flight.setpoints, "a stale lock past the coast window is lost"
     assert plugin._tracker.has_lock is False
@@ -150,7 +155,7 @@ async def test_inactive_sends_no_setpoint() -> None:
 
     _seed_lock(plugin, track_id=7, lock_state=LOCK_LOCKED)
 
-    await plugin._tick()
+    await tick(plugin)
 
     assert not ctx.flight.setpoints, "an inactive behaviour never commands"
     states = _state_events(ctx)
@@ -171,7 +176,7 @@ async def test_no_pose_yet_holds_without_commanding() -> None:
 
     _seed_lock(plugin, track_id=7, lock_state=LOCK_LOCKED)
 
-    await plugin._tick()
+    await tick(plugin)
 
     assert not ctx.flight.setpoints, "without a pose there is nothing to project"
     states = _state_events(ctx)
@@ -179,7 +184,7 @@ async def test_no_pose_yet_holds_without_commanding() -> None:
 
 
 @pytest.mark.asyncio
-async def test_gimbal_point_emits_a_second_frame() -> None:
+async def test_a_gimbal_the_camera_rides_is_pointed_at_the_subject() -> None:
     ctx = _Ctx(
         config={
             "active": True,
@@ -193,14 +198,41 @@ async def test_gimbal_point_emits_a_second_frame() -> None:
     _level_pose(plugin)
     _arm_guided(plugin)
 
+    _see_camera(plugin, camera_pose(-20.0, 5.0, gimbal=True, stabilised=True))
     _seed_lock(plugin, track_id=7, lock_state=LOCK_LOCKED)
 
-    await plugin._tick()
+    await tick(plugin)
 
     # One position setpoint (via the scoped flight sender) plus one gimbal
     # command frame (raw MAVLink).
     assert len(ctx.flight.setpoints) == 1
     assert len(ctx.mavlink.sent) == 1
+
+
+@pytest.mark.parametrize(
+    "pose",
+    [
+        camera_pose(),
+        camera_pose(None, None, gimbal=True, stabilised=True),
+        None,
+    ],
+    ids=["fixed", "gimbal-gone-silent", "no-pose"],
+)
+@pytest.mark.asyncio
+async def test_no_gimbal_command_goes_out_without_a_gimbal_that_shows_its_angle(
+    pose: CameraPose | None,
+) -> None:
+    ctx = _Ctx(config={"active": True, "gimbal_point": True, "designate_camera": "uvc-0"})
+    plugin = _make_plugin(ctx)
+    _level_pose(plugin)
+    _arm_guided(plugin)
+    _seed_lock(plugin, track_id=7, lock_state=LOCK_LOCKED)
+    await tick(plugin)
+    assert ctx.flight.setpoints, "the follow flies on the front camera"
+    _see_camera(plugin, pose)
+    await tick(plugin)
+    assert len(ctx.flight.setpoints) == 2
+    assert ctx.mavlink.sent == []
 
 
 # ---------------------------------------------------------------------------
@@ -227,7 +259,7 @@ async def test_a_refused_lease_holds_without_commanding() -> None:
 
     _seed_lock(plugin, track_id=7, lock_state=LOCK_LOCKED)
 
-    await plugin._tick()
+    await tick(plugin)
 
     assert not ctx.flight.setpoints, "no goal without the pilot's lease"
     states = _state_events(ctx)
@@ -254,7 +286,7 @@ async def test_guided_but_disarmed_holds_without_commanding() -> None:
 
     _seed_lock(plugin, track_id=7, lock_state=LOCK_LOCKED)
 
-    await plugin._tick()
+    await tick(plugin)
 
     assert not ctx.flight.setpoints, "a disarmed FC must not be commanded"
     states = _state_events(ctx)
@@ -264,7 +296,7 @@ async def test_guided_but_disarmed_holds_without_commanding() -> None:
 
 
 @pytest.mark.asyncio
-async def test_px4_offboard_is_treated_as_guided() -> None:
+async def test_px4_offboard_reads_back_as_guided() -> None:
     ctx = _Ctx(
         config={
             "active": True,
@@ -279,9 +311,6 @@ async def test_px4_offboard_is_treated_as_guided() -> None:
 
     _seed_lock(plugin, track_id=7, lock_state=LOCK_LOCKED)
 
-    await plugin._tick()
+    await tick(plugin)
 
-    assert ctx.flight.setpoints, "PX4 OFFBOARD must be commanded like AP GUIDED"
-    states = _state_events(ctx)
-    assert states and states[-1]["commanding"] is True
-    assert states[-1]["fc_guided"] is True
+    assert _state_events(ctx)[-1]["fc_guided"] is True

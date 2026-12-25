@@ -18,7 +18,10 @@ On a loss in ``smart`` mode the follow
    predicted position, then asks for a wider vantage, step by step;
 
 and checks every new detection batch for the same person (appearance and
-position) in each of the three. The whole recovery shares one budget
+position) in each of the three. The person has to be the match in several
+batches in a row; one matched on colours alone more than a few seconds after
+the loss is not followed but shown to the operator, who confirms it by
+designating it or resumes the search. The whole recovery shares one budget
 (``search_budget_s``). When it runs out, in ``strict`` mode at once, and with
 ``predictive_search`` off after the prediction phase, the vehicle **holds for
 the operator** at a latched hover point and never re-locks on its own: the
@@ -34,8 +37,10 @@ from typing import Any
 from ados.sdk.tracking import EffectiveLock
 
 from follow_me import fc_state, setpoint
-from follow_me.camera import configured_geometry, geometry_of, sensor_ts_ms
-from follow_me.reacquire import PERSON, best_candidate
+from follow_me.reacquire import (
+    Candidate,
+    MatchStreak,
+)
 from follow_me.search import (
     SearchBudget,
     SearchStep,
@@ -48,6 +53,9 @@ from follow_me.state import (
     FOLLOW_LOST_TOPIC,
     FOLLOW_REACQUIRED_TOPIC,
     HOLD_AWAIT_OPERATOR,
+    HOLD_CONFIRM_SUBJECT,
+    HOLD_GOAL_REFUSED,
+    HOLD_HEIGHT_UNKNOWN,
     HOLD_NO_RANGE,
     HOLD_PREDICTIVE_OFF,
     HOLD_SEARCH_EXHAUSTED,
@@ -118,10 +126,12 @@ _VANTAGE_STATES = (VANTAGE_ENROUTE, VANTAGE_ARRIVED, VANTAGE_NONE)
 REASON_LOCK_LOST = "lock_lost"
 REASON_SEARCH_EXHAUSTED = "search_exhausted"
 REASON_PREDICTIVE_OFF = "predictive_search_off"
+REASON_CONFIRM_SUBJECT = "confirm_subject"
 _HOLD_FOR_REASON = {
     REASON_LOCK_LOST: HOLD_AWAIT_OPERATOR,
     REASON_SEARCH_EXHAUSTED: HOLD_SEARCH_EXHAUSTED,
     REASON_PREDICTIVE_OFF: HOLD_PREDICTIVE_OFF,
+    REASON_CONFIRM_SUBJECT: HOLD_CONFIRM_SUBJECT,
 }
 
 
@@ -155,11 +165,14 @@ class Recovery:
     near_since_s: float | None = None
     occluder: dict[str, object] | None = None
     coverage: float | None = None
-    # Whether a re-acquire designate was accepted by the engine, and the
-    # track it returned (the engine may omit the id).
+    # Whether a re-acquire designate is out or was accepted by the engine, the
+    # track it returned (unknown until it answers, and it may omit the id),
+    # and how many this recovery has sent: an answer to an earlier one than
+    # the last is not that of the designate in force.
     designated: bool = False
     designated_track: int | None = None
     designated_s: float = 0.0
+    designates_sent: int = 0
     # Engine tracks this recovery must never adopt: the lost one and every
     # re-acquire designate it abandoned. The engine gives every designate a
     # fresh id, so an operator designate is never among them.
@@ -175,10 +188,17 @@ class Recovery:
     # The operator_resume_seq already acted on.
     resume_seq_seen: int = 0
     lost_announced: bool = False
-    # The appearance and position scores of the candidate behind the
-    # current re-acquire designate, announced when the engine locks it.
-    designated_similarity: float = 0.0
-    designated_mahalanobis: float = 0.0
+    # The candidate behind the current re-acquire designate, when it was seen,
+    # and whether the estimate has been started over on it.
+    candidate: Candidate | None = None
+    candidate_s: float = 0.0
+    candidate_taken: bool = False
+    # How long one track has been the best match.
+    streak: MatchStreak = field(default_factory=MatchStreak)
+    # The track the operator is asked to confirm as the subject.
+    asked_track: int | None = None
+    # Tracks the operator was asked about and did not confirm.
+    rejected_tracks: set[int] = field(default_factory=set)
 
     def remaining_s(self, now: float) -> float:
         return max(0.0, self.deadline_s - now)
@@ -197,14 +217,13 @@ class RecoveryMixin:
     _recovery: Recovery | None
     _tracker: Any
     _filter: Any
-    _template: Any
     _measured_bbox: Any
     _filter_track_id: int | None
-    _latest_batch: Any
     _latest_batch_s: float
     _pose: Any
     _lease_id: Any
     _uncertain_since_s: float | None
+    _sighted_ne: tuple[float, float] | None
     _orbit_phase: float | None
     _still: Any
 
@@ -250,6 +269,7 @@ class RecoveryMixin:
             rec.excluded_tracks.add(rec.designated_track)
         rec.designated = False
         rec.designated_track = None
+        rec.candidate = None
         self._tracker.drop()
 
     async def _await_operator(
@@ -269,15 +289,15 @@ class RecoveryMixin:
         self._abandon_designate(rec)
         if not rec.lost_announced:
             rec.lost_announced = True
-            await self._ctx.events.publish(
-                FOLLOW_LOST_TOPIC,
-                {
-                    "track_id": rec.lost_track_id,
-                    "reason": reason,
-                    "awaiting_operator": True,
-                    "hold_ne": [rec.hold_ne[0], rec.hold_ne[1]],
-                },
-            )
+            lost: dict[str, object] = {
+                "track_id": rec.lost_track_id,
+                "reason": reason,
+                "awaiting_operator": True,
+                "hold_ne": [rec.hold_ne[0], rec.hold_ne[1]],
+            }
+            if rec.asked_track is not None:
+                lost["candidate_track_id"] = rec.asked_track
+            self._publish_event(FOLLOW_LOST_TOPIC, lost)
         self._ctx.log.info("follow_me_awaiting_operator", reason=reason)
         await self._hold_for_operator(cfg, now, rec, force=True)
 
@@ -328,13 +348,15 @@ class RecoveryMixin:
                 # recovery left the drone, as engaging does: the phase kept
                 # from before the loss may lie across the circle.
                 track = self._tracker.track_id
-                await self._ctx.events.publish(
+                assert rec.candidate is not None
+                self._take_candidate(rec)
+                self._publish_event(
                     FOLLOW_REACQUIRED_TOPIC,
                     {
                         "track_id": track,
-                        "similarity": round(rec.designated_similarity, 3),
+                        "similarity": round(rec.candidate.similarity, 3),
                         "gap_s": round(now - rec.lost_s, 2),
-                        "mahalanobis": round(rec.designated_mahalanobis, 2),
+                        "mahalanobis": round(rec.candidate.mahalanobis, 2),
                         "phase": rec.phase,
                     },
                 )
@@ -360,7 +382,10 @@ class RecoveryMixin:
             await self._hold(cfg, now, phase=rec.phase, hold_reason=gate, lock_state=LOCK_LOST)
             return
         if not rec.designated:
-            await self._try_reacquire(cfg, now, rec)
+            self._try_reacquire(cfg, now, rec)
+            if rec.asked_track is not None:
+                await self._await_operator(cfg, now, rec, reason=REASON_CONFIRM_SUBJECT)
+                return
         # Past the filter's horizon the search goes on around the last
         # estimate, with the spread the subject's speed allows.
         pred = self._search_prediction(now)
@@ -383,7 +408,7 @@ class RecoveryMixin:
                     phase=PHASE_PREDICTING,
                     ff_scale=SEARCH_FF_SCALE,
                     lock_state=LOCK_LOST,
-                    predicted_bbox=self._predicted_bbox(cfg, now, x),
+                    predicted_bbox=self._predicted_bbox(now, x),
                 )
                 return
             if not cfg.predictive_search:
@@ -465,6 +490,8 @@ class RecoveryMixin:
         held in it by the same step, so each stays put in the world."""
         self._filter.shift(dn, de)
         self._still.shift(dn, de)
+        if self._sighted_ne is not None:
+            self._sighted_ne = (self._sighted_ne[0] + dn, self._sighted_ne[1] + de)
         self._standoff.shift(dn, de)
         # The engine's state is in the old frame until its next update.
         self._subject.clear()
@@ -515,6 +542,10 @@ class RecoveryMixin:
                 # The tracks the earlier search gave up on stay given up on,
                 # and the batches it already examined are not matched again.
                 fresh.excluded_tracks |= rec.excluded_tracks
+                fresh.rejected_tracks |= rec.rejected_tracks
+                if rec.asked_track is not None:
+                    # Shown to the operator, who searches on: not the subject.
+                    fresh.rejected_tracks.add(rec.asked_track)
                 fresh.last_batch_s = self._latest_batch_s
                 self._ctx.log.info("follow_me_search_resumed", seq=cfg.operator_resume_seq)
                 await self._tick_recovery(cfg, now)
@@ -528,6 +559,13 @@ class RecoveryMixin:
         if refusal is not None:
             await self._hold(cfg, now, phase=rec.phase, hold_reason=refusal, lock_state=LOCK_LOST)
             return
+        height = self._agl(now)
+        if height is None:
+            await self._hold(
+                cfg, now, phase=rec.phase, hold_reason=HOLD_HEIGHT_UNKNOWN, lock_state=LOCK_LOST
+            )
+            return
+        goal_d = setpoint.height_down(self._pose.down_m, height[0], cfg.follow_height_m)
         assert rec.step_index is not None
         step = rec.steps[rec.step_index]
         pn, pe = x[0], x[1]
@@ -540,7 +578,7 @@ class RecoveryMixin:
         # (the brake then stops short of it), else the search centre.
         named = run_on[0][0] if run_on and self._walked_toward_vehicle() else (pn, pe)
         sigma = self._search_sigma(cfg, x, p, cands)
-        if await self._keep_clear_of_prediction(cfg, now, x, cands, sigma, named):
+        if await self._keep_clear_of_prediction(cfg, now, rec, x, cands, sigma, named, goal_d):
             return
         yaw: float | None = None
         if rec.phase == PHASE_SEARCHING:
@@ -549,16 +587,15 @@ class RecoveryMixin:
             yaw = setpoint.wrap_pi(sweep_yaw(step, base, t))
             if cfg.gimbal_point:
                 # Straight ahead of the vehicle, at the step's search pitch.
-                await self._send_gimbal(now, sweep_pitch(step, t), 0.0)
-        agl, _src = self._agl(now)
-        await self._send_goal(
+                self._send_gimbal(now, sweep_pitch(step, t), 0.0)
+        refused = await self._send_goal(
             {
                 "kind": VANTAGE_GOAL,
                 # The pilot replaces the position with the vantage point it
                 # chooses; until then the vehicle holds where it is.
                 "n": self._pose.north_m,
                 "e": self._pose.east_m,
-                "d": setpoint.height_down(self._pose.down_m, agl, cfg.follow_height_m),
+                "d": goal_d,
                 "vn": 0.0,
                 "ve": 0.0,
                 "vd": 0.0,
@@ -587,8 +624,17 @@ class RecoveryMixin:
             },
             now,
         )
-        await self._publish_state(
-            cfg, now=now, active=True, phase=rec.phase, lock_state=LOCK_LOST, commanding=True
+        self._publish_search(cfg, now, rec, refused)
+
+    def _publish_search(self, cfg: FollowConfig, now: float, rec: Recovery, refused: bool) -> None:
+        self._publish_state(
+            cfg,
+            now=now,
+            active=True,
+            phase=rec.phase,
+            lock_state=LOCK_LOST,
+            commanding=not refused,
+            hold_reason=HOLD_GOAL_REFUSED,
         )
 
     def _hypotheses(self) -> list[tuple[float, float]]:
@@ -687,78 +733,16 @@ class RecoveryMixin:
             kind = "narrow" if float(width) < NARROW_OCCLUDER_M else "wide"
             rec.occluder = {"ne": [occ[0], occ[1]], "kind": kind}
 
-    async def _try_reacquire(self, cfg: FollowConfig, now: float, rec: Recovery) -> None:
-        batch = self._latest_batch
-        if batch is None or self._latest_batch_s <= rec.last_batch_s:
-            return
-        rec.last_batch_s = self._latest_batch_s
-        fw = getattr(batch, "frame_width", None)
-        fh = getattr(batch, "frame_height", None)
-        frame_w, frame_h = (int(fw), int(fh)) if fw and fh else self._frame_size()
-        # The boxes are projected through the attitude their frame was
-        # exposed at, with the geometry of the camera that took them.
-        ts_ms = int(getattr(batch, "ts_ms", 0) or 0)
-        exposed_s = self._exposure_s(ts_ms, sensor_ts_ms(batch))
-        geometry = geometry_of(batch, configured_geometry(cfg))
-
-        def measure(bbox: Any) -> tuple[float, float, Any] | None:
-            fix = self._measure_box(cfg, now, bbox, frame_w, frame_h, geometry, exposed_s)
-            if fix is None:
-                return None
-            return (
-                self._pose.north_m + fix.offset_north_m,
-                self._pose.east_m + fix.offset_east_m,
-                fix.covariance(),
-            )
-
-        cand = best_candidate(
-            getattr(batch, "detections", None) or (),
-            template=self._template,
-            min_similarity=cfg.reacquire_min_similarity,
-            measure=measure,
-            gate=lambda n, e, cov: self._filter.mahalanobis(now, n, e, cov, self._vehicle_at_loss()),
-        )
-        if cand is None:
-            return
-        det = cand.detection
-        try:
-            result = await self._ctx.vision.designate_track(
-                batch.camera_id,
-                det.bbox,
-                class_label=PERSON,
-                confidence=float(det.confidence),
-            )
-        except Exception as exc:  # noqa: BLE001
-            # The engine may have applied it before the request failed (a
-            # timeout): treat it as a designate of our own whose track is
-            # unknown, so its lock is a re-acquire, announced, and not taken
-            # for an operator designate.
-            self._ctx.log.warning("follow_me_reacquire_designate_failed", error=str(exc))
-            self._mark_designated(rec, None, cand, now)
-            return
-        if not (isinstance(result, dict) and result.get("designated")):
-            return
-        track = result.get("track_id")
-        self._mark_designated(rec, int(track) if isinstance(track, int) else None, cand, now)
-        # The candidate already passed the re-lock position check: it starts
-        # the estimate over where it is, with no outlier gate.
-        self._filter.update(now, cand.north_m, cand.east_m, cand.covariance, gated=False)
-        self._fused_s = now
-        self._ctx.log.info(
-            "follow_me_reacquire_designated",
-            track_id=rec.designated_track,
-            similarity=round(cand.similarity, 3),
-            phase=rec.phase,
-        )
-
     async def _keep_clear_of_prediction(
         self,
         cfg: FollowConfig,
         now: float,
+        rec: Recovery,
         x: list[float],
         cands: list[tuple[tuple[float, float], tuple[float, float]]],
         sigma: float,
         named: tuple[float, float],
+        goal_d: float,
     ) -> bool:
         """While the nearest place the lost subject may be (``cands``: the
         search's and the walk run on, see :meth:`_search_candidates` and
@@ -785,13 +769,12 @@ class RecoveryMixin:
             return False
         speed = math.hypot(vel[0], vel[1])
         k = min(1.0, cfg.max_speed_mps / speed) if speed > 1e-9 else 0.0
-        agl, _src = self._agl(now)
-        await self._send_goal(
+        refused = await self._send_goal(
             {
                 "kind": "position",
                 "n": dn,
                 "e": de,
-                "d": setpoint.height_down(self._pose.down_m, agl, cfg.follow_height_m),
+                "d": goal_d,
                 "vn": vel[0] * k,
                 "ve": vel[1] * k,
                 "vd": 0.0,
@@ -806,15 +789,8 @@ class RecoveryMixin:
             },
             now,
         )
+        self._publish_search(cfg, now, rec, refused)
         return True
-
-    @staticmethod
-    def _mark_designated(rec: Recovery, track: int | None, cand: Any, now: float) -> None:
-        rec.designated = True
-        rec.designated_track = track
-        rec.designated_s = now
-        rec.designated_similarity = cand.similarity
-        rec.designated_mahalanobis = cand.mahalanobis
 
 
 def vantage_standoff(

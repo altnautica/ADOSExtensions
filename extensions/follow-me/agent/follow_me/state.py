@@ -21,9 +21,13 @@ FRAME_FC_LOCAL_NED = "fc_local_ned"
 # gave the subject up.
 FOLLOW_REACQUIRED_TOPIC = "follow.reacquired"
 FOLLOW_LOST_TOPIC = "follow.lost"
-# The follow stopped because the pilot revoked its motion lease (operator
-# pause or stick takeover, a land/RTH, an FC mode change, ...).
+# The follow stopped: the pilot revoked its motion lease (operator pause or
+# stick takeover, a land/RTH, an FC mode change, ...) or refused it because
+# the operator had taken the vehicle (``operator_hold``) or no obstacle sensor
+# answers while avoidance is on (``no_obstacle_data``), or the plugin restarted
+# with the follow on (``restarted``).
 FOLLOW_STOPPED_TOPIC = "follow.stopped"
+STOPPED_RESTARTED = "restarted"
 
 # Follow modes. ``follow``: hold a distance and an angle from the subject's
 # travel heading (180 behind, 90 right side, 0 lead). ``orbit``: circle the
@@ -120,12 +124,29 @@ HOLD_PREDICTIVE_OFF = "predictive-search-off"
 HOLD_POSE_STALE = "pose-stale"
 HOLD_FC_STALE = "fc-stale"
 HOLD_FC_DISARMED = "fc-disarmed"
+# The pilot knows no height above ground, or stopped publishing it.
+HOLD_HEIGHT_UNKNOWN = "height-unknown"
 HOLD_NO_RANGE = "no-range"
 # The pilot refused the motion lease: another skill holds it
 # (``lease-busy``) or the vehicle cannot be flown by a skill right now
 # (``lease-refused``: disarmed, wrong vehicle class, no guided mode).
 HOLD_LEASE_BUSY = "lease-busy"
 HOLD_LEASE_REFUSED = "lease-refused"
+# The goals sent under the lease are not taken (``refusal`` says why).
+HOLD_GOAL_REFUSED = "goal-refused"
+# Nothing can be ranged through the follow camera: its field of view or mount
+# pitch is not set; a gimbal carries it and its angle is not known; or the
+# agent gave the frame no camera pose at all.
+HOLD_CAMERA_UNCALIBRATED = "camera-uncalibrated"
+HOLD_GIMBAL_UNKNOWN = "gimbal-unknown"
+HOLD_CAMERA_POSE_UNKNOWN = "camera-pose-unknown"
+# The follow does not take the vehicle on a lens that is zoomed in, or whose
+# zoom is not known.
+HOLD_ZOOMED_IN = "zoomed-in"
+HOLD_ZOOM_UNKNOWN = "zoom-unknown"
+# A likely match for the lost subject was found on its colours alone, too long
+# after the loss to follow without the operator's word.
+HOLD_CONFIRM_SUBJECT = "confirm-subject"
 # The follow camera's detection batches stopped arriving. The engine
 # publishes a batch for every inferred frame, an empty one too, so silence
 # means the camera or its inference stopped, not that nobody is in view.
@@ -144,10 +165,9 @@ class FollowConfig:
     # detect camera → any camera for the detection filter), or a pinned camera
     # id. Resolved by the plugin; not a device string.
     designate_camera: str = "auto"
-    # The operator's follow-camera geometry, used where the detection batches
-    # carry none (an agent without the camera roster on its batches). None is
-    # unset: the built-in reference camera applies. ``mount_pitch_deg`` is
-    # the tilt below the horizon, positive down; 90 is straight down.
+    # The operator's follow-camera geometry, used where the camera roster
+    # does not give it. None is unset. ``mount_pitch_deg`` is the tilt below
+    # the horizon, positive down; 90 is straight down.
     camera_hfov_deg: float | None = None
     mount_pitch_deg: float | None = None
     reacquire_mode: str = REACQUIRE_SMART
@@ -311,9 +331,8 @@ def _clamped(value: object, default: float, lo: float, hi: float) -> float:
 class FollowState:
     """The published follow read-back. ``commanding`` is the honest bit:
     True only while active, the vehicle pose is CURRENT, the flight
-    controller is armed and in a guided/offboard mode that accepts the
-    setpoints, AND the loop is flying a follow (on a live lock or a smart
-    recovery). ``fc_armed`` / ``fc_guided`` are reported False once the
+    controller is armed, the last goal was taken, AND the loop is flying a
+    follow (on a live lock or a smart recovery). ``fc_armed`` / ``fc_guided`` are reported False once the
     HEARTBEAT they came from goes stale — a remembered arm state is not an
     observed one. ``hold_reason`` names which gate is holding, so
     ``commanding: false`` is never a cause-free reading."""
@@ -342,6 +361,9 @@ class FollowState:
     fc_armed: bool = False
     fc_guided: bool = False
     hold_reason: str | None = None
+    # Why the pilot (or the plugin host for it) refuses the motion lease or the
+    # goals, in its own word; None while neither is refused.
+    refusal: str | None = None
     phase: str = PHASE_IDLE
     range_sigma_m: float | None = None
     range_cues: list[dict[str, object]] = field(default_factory=list)
@@ -396,12 +418,16 @@ class FollowState:
     lease_id: str | None = None
     # The operator nudged the follow parameters with the sticks this session.
     nudged: bool = False
-    # The follow camera geometry in use: horizontal field of view, mount
-    # pitch in the roster's sign (negative below the nose), and whether they
-    # came from the camera roster or the built-in default.
+    # The follow camera as its newest frame was taken: horizontal field of view
+    # after zoom, pitch (negative looks down), and whether they came from the
+    # camera roster or the operator's settings; None while they are not known.
     camera_hfov_deg: float | None = None
     camera_mount_pitch_deg: float | None = None
     camera_geometry_source: str | None = None
+    # The likely match the operator is asked to confirm, and its box in the
+    # newest batch (as target_bbox), while holding with ``confirm-subject``.
+    candidate_track_id: int | None = None
+    candidate_bbox: dict[str, object] | None = None
     # The estimated subject speed has been above ``speed_limit_mps`` (the
     # follow's ``max_speed_mps``) for OUTPACED_AFTER_S: it is pulling away.
     outpaced: bool = False
@@ -476,9 +502,17 @@ __all__ = [
     "HOLD_POSE_STALE",
     "HOLD_FC_STALE",
     "HOLD_FC_DISARMED",
+    "HOLD_HEIGHT_UNKNOWN",
     "HOLD_NO_RANGE",
     "HOLD_LEASE_BUSY",
     "HOLD_LEASE_REFUSED",
+    "HOLD_GOAL_REFUSED",
+    "HOLD_CAMERA_UNCALIBRATED",
+    "HOLD_GIMBAL_UNKNOWN",
+    "HOLD_CAMERA_POSE_UNKNOWN",
+    "HOLD_ZOOMED_IN",
+    "HOLD_ZOOM_UNKNOWN",
+    "HOLD_CONFIRM_SUBJECT",
     "HOLD_CAMERA_LOST",
     "FollowConfig",
     "FollowState",

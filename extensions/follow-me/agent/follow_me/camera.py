@@ -1,14 +1,13 @@
-"""The follow camera's geometry and the instant its frames were exposed.
+"""The follow camera: where it pointed and how wide it saw when a frame was
+exposed, and that instant.
 
-The vision engine stamps each detection batch with the camera roster's
-horizontal field of view (``hfov_deg``) and mount pitch (``mount_pitch_deg``,
-negative below the nose), and with the frame's sensor-clock time
-(``ts_sensor_ms``) when the camera has one. Each is optional: an older agent
-sends none of them, and a camera without a roster entry sends no geometry.
-
-Each geometry field is taken from the batch when it carries one, else from
-the operator's ``camera_hfov_deg`` / ``mount_pitch_deg`` settings, else from
-the built-in reference camera.
+The agent reads each camera's pose at the exposure of every frame and stamps
+it on the detection batch (``camera_pose``): the boresight, whether a gimbal
+carries the camera, and the field of view after zoom. A camera whose field of
+view or mount pitch is not in the camera roster is not calibrated, and nothing
+is ranged through it, unless the operator's ``camera_hfov_deg`` and
+``mount_pitch_deg`` settings give what is missing for a camera fixed to the
+airframe.
 """
 
 from __future__ import annotations
@@ -17,18 +16,23 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
-# The reference airframe's front camera: 87° wide, 15° below the nose. Used
-# only where neither the batches nor the settings give a value.
-DEFAULT_HFOV_DEG = 87.0
-DEFAULT_MOUNT_PITCH_DEG = -15.0
+from ados.sdk.vision import CameraPose
+
+from follow_me.projection import CameraAttitude
+from follow_me.state import (
+    HOLD_CAMERA_POSE_UNKNOWN,
+    HOLD_CAMERA_UNCALIBRATED,
+    HOLD_GIMBAL_UNKNOWN,
+    HOLD_ZOOM_UNKNOWN,
+    HOLD_ZOOMED_IN,
+)
 
 GEOMETRY_ROSTER = "roster"
 GEOMETRY_SETTINGS = "settings"
-GEOMETRY_DEFAULT = "default"
 
-# A geometry with fields from more than one source reports the least
-# authoritative of them.
-_SOURCE_RANK = {GEOMETRY_DEFAULT: 0, GEOMETRY_SETTINGS: 1, GEOMETRY_ROSTER: 2}
+# A zoom factor above this is zoomed in; the rest absorbs a lens reporting its
+# wide end a hair above 1.
+_ZOOM_WIDE_MAX = 1.02
 
 # A sensor stamp further than this from the host stamp mapped onto the
 # flight-controller clock is on some other clock and is not used.
@@ -36,22 +40,68 @@ SENSOR_STAMP_MAX_SKEW_S = 1.0
 
 
 @dataclass(frozen=True)
-class CameraGeometry:
-    """Horizontal field of view and mount pitch, in the roster's sign
-    (negative below the nose), and where they came from."""
+class FollowCamera:
+    """The follow camera at one frame's exposure. ``pose`` is the agent's
+    (``None`` when none covers the frame); the angles and the field of view are
+    what the follow projects with, ``None`` where nothing gives them."""
 
-    hfov_deg: float = DEFAULT_HFOV_DEG
-    mount_pitch_deg: float = DEFAULT_MOUNT_PITCH_DEG
-    source: str = GEOMETRY_DEFAULT
+    pose: CameraPose | None = None
+    hfov_deg: float | None = None
+    # Negative looks down, as in the pose.
+    pitch_deg: float | None = None
+    yaw_deg: float | None = None
+    # Where the field of view and the pitch came from; None while either is
+    # missing.
+    source: str | None = None
 
     @property
-    def mount_down_deg(self) -> float:
-        """The mount tilt in the projection's sign: positive below the
-        horizon."""
-        return -self.mount_pitch_deg
+    def usable(self) -> bool:
+        """Whether a box of this camera can be placed in the world."""
+        return self.range_refusal() is None
+
+    @property
+    def gimbal(self) -> bool:
+        """Whether a gimbal carries the camera."""
+        return self.pose is not None and self.pose.gimbal
+
+    def range_refusal(self) -> str | None:
+        """Why no range can be read through this camera, as a hold reason."""
+        if self.pose is None:
+            return HOLD_CAMERA_POSE_UNKNOWN
+        if self.source is None and not self.pose.calibrated:
+            return HOLD_CAMERA_UNCALIBRATED
+        if self.pitch_deg is None or self.yaw_deg is None:
+            return HOLD_GIMBAL_UNKNOWN if self.gimbal else HOLD_CAMERA_UNCALIBRATED
+        return HOLD_ZOOM_UNKNOWN if self.hfov_deg is None else None
+
+    def engage_refusal(self) -> str | None:
+        """Why the follow must not take the vehicle on this camera: no range,
+        or a lens zoomed in, whose narrow view loses a subject at the first
+        turn."""
+        refusal = self.range_refusal()
+        if refusal is not None:
+            return refusal
+        assert self.pose is not None
+        if self.pose.zoom is None:
+            return HOLD_ZOOM_UNKNOWN
+        return HOLD_ZOOMED_IN if self.pose.zoom > _ZOOM_WIDE_MAX else None
+
+    def attitude(self, vehicle_rpy: tuple[float, float, float]) -> CameraAttitude:
+        """The camera's attitude on a vehicle at ``vehicle_rpy`` (radians);
+        only for a :attr:`usable` camera."""
+        assert self.pose is not None and self.pitch_deg is not None and self.yaw_deg is not None
+        return CameraAttitude(
+            roll_rad=vehicle_rpy[0],
+            pitch_rad=vehicle_rpy[1],
+            yaw_rad=vehicle_rpy[2],
+            camera_pitch_deg=self.pitch_deg,
+            camera_yaw_deg=self.yaw_deg,
+            stabilised=self.pose.stabilised,
+            yaw_from_north=self.pose.yaw_frame == "earth",
+        )
 
 
-DEFAULT_GEOMETRY = CameraGeometry()
+NO_CAMERA = FollowCamera()
 
 
 def _finite(v: Any) -> float | None:
@@ -74,43 +124,33 @@ def _pitch(v: Any) -> float | None:
     return f if f is not None and -90.0 <= f <= 90.0 else None
 
 
-def _weakest(a: str, b: str) -> str:
-    return a if _SOURCE_RANK[a] <= _SOURCE_RANK[b] else b
+def zoomed_hfov_deg(hfov_deg: float, zoom: float) -> float:
+    """The field of view left of ``hfov_deg`` at ``zoom``."""
+    half = math.tan(math.radians(hfov_deg) / 2.0) / zoom
+    return math.degrees(2.0 * math.atan(half))
 
 
-def configured_geometry(cfg: Any) -> CameraGeometry:
-    """The geometry the operator's settings give (``cfg`` a FollowConfig, or
-    None before the config is read). The ``mount_pitch_deg`` setting is the
-    tilt below the horizon, positive down. Each field unset or out of range
-    takes the default."""
-    hfov = _hfov(getattr(cfg, "camera_hfov_deg", None))
-    down = _pitch(getattr(cfg, "mount_pitch_deg", None))
-    return CameraGeometry(
-        hfov_deg=DEFAULT_HFOV_DEG if hfov is None else hfov,
-        mount_pitch_deg=DEFAULT_MOUNT_PITCH_DEG if down is None else -down,
-        source=_weakest(
-            GEOMETRY_DEFAULT if hfov is None else GEOMETRY_SETTINGS,
-            GEOMETRY_DEFAULT if down is None else GEOMETRY_SETTINGS,
-        ),
-    )
-
-
-def geometry_of(batch: Any, fallback: CameraGeometry = DEFAULT_GEOMETRY) -> CameraGeometry:
-    """The camera geometry for a batch (None for no batch): each field the
-    batch carries in range, else the fallback's. The source is the least
-    authoritative one a field came from."""
-    hfov = _hfov(getattr(batch, "hfov_deg", None))
-    pitch = _pitch(getattr(batch, "mount_pitch_deg", None))
-    if hfov is None and pitch is None:
-        return fallback
-    return CameraGeometry(
-        hfov_deg=fallback.hfov_deg if hfov is None else hfov,
-        mount_pitch_deg=fallback.mount_pitch_deg if pitch is None else pitch,
-        source=_weakest(
-            fallback.source if hfov is None else GEOMETRY_ROSTER,
-            fallback.source if pitch is None else GEOMETRY_ROSTER,
-        ),
-    )
+def follow_camera(batch: Any, cfg: Any) -> FollowCamera:
+    """The camera of ``batch`` (``None`` before the first), with the
+    operator's settings (``cfg``, a FollowConfig or ``None``) filling what the
+    roster leaves out for a camera fixed to the airframe. The
+    ``mount_pitch_deg`` setting is the tilt below the horizon, positive
+    down."""
+    pose: CameraPose | None = getattr(batch, "camera_pose", None)
+    if pose is None:
+        return NO_CAMERA
+    hfov, pitch, yaw = _hfov(pose.hfov_deg), _finite(pose.pitch_deg), _finite(pose.yaw_deg)
+    source: str | None = GEOMETRY_ROSTER if pose.calibrated else None
+    if not pose.calibrated and not pose.gimbal:
+        set_hfov = _hfov(getattr(cfg, "camera_hfov_deg", None))
+        set_down = _pitch(getattr(cfg, "mount_pitch_deg", None))
+        if hfov is None and set_hfov is not None and pose.zoom:
+            hfov = zoomed_hfov_deg(set_hfov, pose.zoom)
+        if pitch is None and set_down is not None:
+            pitch, yaw = -set_down, 0.0 if yaw is None else yaw
+        if hfov is not None and pitch is not None:
+            source = GEOMETRY_SETTINGS
+    return FollowCamera(pose=pose, hfov_deg=hfov, pitch_deg=pitch, yaw_deg=yaw, source=source)
 
 
 def sensor_ts_ms(batch: Any) -> int | None:
@@ -141,15 +181,12 @@ def exposure_fc_s(
 
 
 __all__ = [
-    "DEFAULT_HFOV_DEG",
-    "DEFAULT_MOUNT_PITCH_DEG",
-    "DEFAULT_GEOMETRY",
     "GEOMETRY_ROSTER",
     "GEOMETRY_SETTINGS",
-    "GEOMETRY_DEFAULT",
-    "CameraGeometry",
-    "configured_geometry",
+    "NO_CAMERA",
+    "FollowCamera",
     "exposure_fc_s",
-    "geometry_of",
+    "follow_camera",
     "sensor_ts_ms",
+    "zoomed_hfov_deg",
 ]

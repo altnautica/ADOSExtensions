@@ -1,7 +1,7 @@
 schema_version: 3
 id: com.altnautica.follow-me
 name: "ADOS Follow-Me"
-version: "0.8.0"
+version: "0.9.0"
 description: "Lock onto an operator-designated subject and follow it at a distance and an angle (behind, side or lead) or orbit it, flown by the agent's pilot with obstacle avoidance. A flight Skill in the cockpit skill picker, a click-a-target Follow action, and a per-drone settings tab."
 description_long: |
   Click a subject in the live video and the drone follows it at a set
@@ -14,8 +14,8 @@ description_long: |
   velocity, yaw and the subject) to the agent's pilot at 20 Hz under a
   motion lease; the pilot shapes the velocity within the vehicle's limits.
   The pilot flies them through its obstacle planner, speed limits and
-  geofence. A downward rangefinder on the flight controller keeps the follow
-  height above the terrain.
+  geofence. The follow height is above the ground the pilot measures with a
+  downward rangefinder on the flight controller.
 
   Two modes: Follow holds a distance and an angle from the subject's travel
   heading (180 behind, 90 on its right, 0 leading); Orbit circles the subject
@@ -34,31 +34,35 @@ description_long: |
   asks the pilot for a vantage point that sees past the obstacles within a
   set radius of the loss, and sweeps the camera from there, widening step by
   step within a search time; a person who looks like the subject where the
-  subject should be is designated and the re-acquire announced. When the
+  subject should be, in several frames in a row, is designated and the
+  re-acquire announced. With only their colours to go by, a match found more
+  than 3 s after the loss is shown to the operator to confirm. When the
   search runs out the vehicle holds where it is and asks the operator to
   resume the search, designate again, return home, land or stop. Neither the
   engine nor the follow ever re-locks silently.
 
-  Requires the agent's pilot (a multirotor, or a VTOL in hover). Works with
-  a forward or downward camera; points a gimbal at the subject when one is
-  present.
+  Requires the agent's pilot on an ArduPilot multirotor, an obstacle sensor
+  (or avoidance switched off) and a calibrated camera: its field of view and
+  mount pitch set in the camera roster, or here. Works with a forward or
+  downward camera; points a gimbal at the subject when one carries the camera
+  and reports its angle. Tracking is tuned to a person moving at up to 5 m/s.
 features:
   - "Click a detected subject in the cockpit and pick Follow to designate it"
   - "Follow at a distance and an angle (behind, side, lead) or orbit the subject"
   - "Obstacle avoidance by the agent's pilot: detours that keep the subject in view"
   - "Stick nudges for angle, distance, height, orbit radius and rate while following"
-  - "Terrain-following height from a downward rangefinder, barometric fallback"
+  - "Terrain-following height from a downward rangefinder, held through a dropout"
   - "Range from the feet ray, the box height and an optional planar lidar, fused by uncertainty"
   - "Flies on the agent's own estimate of the designated subject when it publishes one, and on the operator's phone position alone while vision has lost the subject"
   - "Strict or Smart re-acquire after an occlusion, operator selectable"
   - "Predictive search: the pilot repositions to a vantage point that sees past the obstacle, then the camera sweeps"
   - "Holds for the operator when the search runs out: resume, designate again, return home, land or stop"
   - "Lock-state safety gate: stops commanding on uncertain or lost"
-  - "Optional gimbal point-at-subject when a gimbal is present"
+  - "Gimbal point-at-subject when a gimbal carries the camera and reports its angle"
   - "Live read-back: phase, lock, range with uncertainty, height source, latency"
 hardware_requirements:
   cameras: "USB UVC or CSI camera bound to the vision pipeline"
-  fc_firmware: "ArduPilot or PX4, flown by the agent's pilot in guided mode"
+  fc_firmware: "ArduPilot, flown by the agent's pilot in guided mode"
   boards: ["cm4", "cm5", "rock-5c-lite", "rk3588s2", "rk3576", "rpi5", "cubie-a7s", "cubie-a7z"]
 resource_impact:
   output_rate_hz: 20
@@ -81,8 +85,10 @@ compatibility:
   # flies a goal's complete velocity (vel_mode command) from 0.118.0; the
   # plugin host lets it subscribe to plugin.navigation.state from 0.122.0;
   # ADOS time (ados.sdk.clock) from 0.124.0; the live config as ctx.config
-  # from 0.124.34.
-  ados_version: ">=0.124.34"
+  # from 0.124.34; the pilot's height above ground (flight.height), the
+  # camera's pose on each detection batch and a continued designation from
+  # 0.129.0.
+  ados_version: ">=0.129.0"
   gcs_version: ">=0.56.0"
   supported_boards: ["cm4", "cm5", "rock-5c-lite", "rk3588s2", "rk3576", "rpi5", "cubie-a7s", "cubie-a7z"]
 
@@ -169,7 +175,7 @@ gcs:
         # the built-ins) and takes the operator's sticks as nudges.
         motion: true
         nudge: true
-        vehicle_classes: [multirotor, vtol]
+        vehicle_classes: [multirotor]
         params:
           - follow_mode
           - follow_distance_m
@@ -441,9 +447,8 @@ gcs:
           help: "settings.gimbalPointHelp"
           group: camera
           order: 30
-      # The follow camera's geometry for an agent that does not report it on
-      # the detection batches. The agent's camera roster wins when present;
-      # unset falls back to the built-in reference camera (87°, 15° down).
+      # The follow camera's geometry where the camera roster does not give it.
+      # With neither, the camera is not calibrated and the follow does not fly.
       - key: camera_hfov_deg
         binding: plugin.config
         schema:
@@ -597,7 +602,8 @@ gcs:
           order: 67
           visible_if: { key: reacquire_mode, equals: "smart" }
       # The follow's speed limit: 6 m/s by default, the operator may raise it
-      # to 10. A runner faster than the limit is caught up at the difference.
+      # to 10. Tracking is tuned to a person moving at up to 5 m/s, whatever the
+      # limit.
       - key: max_speed_mps
         binding: plugin.config
         schema:
@@ -609,6 +615,7 @@ gcs:
         ui:
           widget: range
           label: "settings.maxSpeed"
+          help: "settings.maxSpeedHelp"
           group: speed
           order: 70
           unit: m/s

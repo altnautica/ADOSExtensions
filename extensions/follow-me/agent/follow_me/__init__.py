@@ -1,8 +1,8 @@
 """Follow-Me agent plugin.
 
 The companion-side half of the Follow-Me behavior. It subscribes to the
-vision engine's detection stream and the flight controller's local pose,
-height-above-ground rangefinder and arm/mode state, locks onto an
+vision engine's detection stream, the flight controller's local pose and
+arm/mode state and the pilot's height above ground, locks onto an
 operator-designated subject, estimates where the subject stands and how it
 moves, and flies a follow (a distance and an angle from the subject's travel
 heading) or an orbit by sending goals to the agent's pilot at 20 Hz under a
@@ -31,7 +31,8 @@ camera (see ``follow_me.demand``).
 
 The behavior is gated by a per-drone ``active`` config flag the GCS skill
 toggles; the loop reads it live each cycle so arming/disarming the skill
-takes effect without a restart. The plugin publishes a ``follow.state``
+takes effect without a restart. A restart itself switches it off: the vehicle
+may have changed hands meanwhile. The plugin publishes a ``follow.state``
 read-back the GCS skill bar and config tab render.
 """
 
@@ -48,41 +49,40 @@ from ados.sdk.tracking import LockedTargetTracker
 from ados.sdk.vision import DetectionBatch
 
 from follow_me import fc_state
-from follow_me.camera import (
-    DEFAULT_GEOMETRY,
-    CameraGeometry,
-    configured_geometry,
-    geometry_of,
-    sensor_ts_ms,
-)
+from follow_me.background import Background
+from follow_me.camera import NO_CAMERA, FollowCamera, follow_camera, sensor_ts_ms
 from follow_me.demand import DetectionLease
 from follow_me.fc_state import (
     FcClock,
     FcState,
     FcStateMixin,
     FrameResetDetector,
-    GimbalState,
     Pose,
-    Rangefinder,
 )
 from follow_me.canopy import OVERHEAD_TOPIC, CanopyHeight
-from follow_me.loop import FollowLoopMixin, Sighting
+from follow_me.height import HEIGHT_TOPIC, PilotHeight
+from follow_me.loop import FollowLoopMixin
 from follow_me.motion import (
     GOAL_STATUS_TOPIC,
     LEASE_REVOKED_TOPIC,
     STICKS_TOPIC,
     Nudges,
 )
+from follow_me.pilot_link import PilotLinkMixin
 from follow_me.ranging import Scan
-from follow_me.reacquire import Embedding, embedding_of
+from follow_me.reacquire import Embedding, OthersSeen, embedding_of
 from follow_me.readback import ReadbackMixin
 from follow_me.recovery import Recovery, RecoveryMixin
 from follow_me.range_tier import RangeTier
+from follow_me.relock import RelockMixin
+from follow_me.sighting import Sighting, SightingMixin
 from follow_me.speed_limit import NAV_STATE_TOPIC, NavFeed, SubjectMotion
 from follow_me.standoff import StandoffController, StillSubject
 from follow_me.state import (
+    FOLLOW_STOPPED_TOPIC,
     HOLD_INACTIVE,
     PHASE_IDLE,
+    STOPPED_RESTARTED,
     FollowConfig,
     FollowState,
 )
@@ -150,7 +150,16 @@ def parse_scan(payload: dict[str, Any]) -> Scan | None:
     return Scan(angle_start_rad=start, angle_increment_rad=inc, ranges_m=values)
 
 
-class FollowMePlugin(FcStateMixin, ReadbackMixin, RecoveryMixin, SubjectMixin, FollowLoopMixin):
+class FollowMePlugin(
+    FcStateMixin,
+    SightingMixin,
+    ReadbackMixin,
+    RelockMixin,
+    RecoveryMixin,
+    SubjectMixin,
+    PilotLinkMixin,
+    FollowLoopMixin,
+):
     """Lifecycle-hook plugin class the runner instantiates with no args."""
 
     def __init__(self) -> None:
@@ -158,18 +167,13 @@ class FollowMePlugin(FcStateMixin, ReadbackMixin, RecoveryMixin, SubjectMixin, F
         self._pose = Pose()
         self._frame_reset = FrameResetDetector()
         self._fc = FcState()
-        self._gimbal = GimbalState()
-        self._rangefinder = Rangefinder()
+        self._height = PilotHeight()
         # The flight controller's clock on the plugin's, from the
         # ``time_boot_ms`` of its telemetry; frames are placed on it.
         self._fc_clock = FcClock()
-        # The follow camera's geometry for its newest batch, with the
-        # operator's settings filling what the batch does not carry.
-        self._geometry: CameraGeometry = DEFAULT_GEOMETRY
-        # The last gimbal angle the plugin itself commanded (projection
-        # convention), used as the boresight estimate until the FC reports a
-        # real gimbal attitude.
-        self._commanded_gimbal: tuple[float, float] | None = None
+        # The follow camera as its newest frame was taken, with the operator's
+        # settings filling what the roster does not give.
+        self._camera: FollowCamera = NO_CAMERA
         self._last_gimbal_s: float = -math.inf
         # Send times of the pilot goals, for the published send rate
         # (bounded: 20 Hz over a 2 s window is 40 entries).
@@ -179,6 +183,9 @@ class FollowMePlugin(FcStateMixin, ReadbackMixin, RecoveryMixin, SubjectMixin, F
         # The last refused goal's (kind, reason), so a refusal repeated at the
         # loop rate is logged once.
         self._goal_refusal: tuple[str | None, str] | None = None
+        self._refusal: str | None = None
+        # The requests the loop does not wait for (see follow_me.background).
+        self._background = Background(self._on_background_error)
         # The real source-frame size from the most recent detection batch that
         # carried one; None until the first sized batch arrives.
         self._last_frame_wh: tuple[int, int] | None = None
@@ -190,10 +197,13 @@ class FollowMePlugin(FcStateMixin, ReadbackMixin, RecoveryMixin, SubjectMixin, F
         self._filter = TargetFilter()
         self._filter_track_id: int | None = None
         self._template: Embedding | None = None
+        # The other people seen meanwhile, whom a search must not take for it.
+        self._others = OthersSeen()
         self._sighting: Sighting | None = None
         self._measured_bbox: Any = None
         self._last_fix: Any = None
         self._last_fix_s: float = 0.0
+        self._sighted_ne: tuple[float, float] | None = None
         self._recovery: Recovery | None = None
         self._uncertain_since_s: float | None = None
         self._outpaced_since_s: float | None = None
@@ -255,7 +265,10 @@ class FollowMePlugin(FcStateMixin, ReadbackMixin, RecoveryMixin, SubjectMixin, F
         # Cached per-drone config, refreshed on a slow interval (see
         # _config_for_tick) instead of re-fetched every loop.
         self._cfg: FollowConfig | None = None
-        self._cfg_read_at: float = 0.0
+        self._cfg_read_at: float = -math.inf
+        # Counts the times the follow switched itself off: a config read begun
+        # before the last one still says on, and is dropped.
+        self._config_epoch = 0
         # The camera whose detections the follow loop consumes. ``None`` (no
         # config read yet) accepts any camera; once set, _on_batch filters to
         # it, so a runtime designate_camera change takes effect immediately.
@@ -268,25 +281,29 @@ class FollowMePlugin(FcStateMixin, ReadbackMixin, RecoveryMixin, SubjectMixin, F
     async def on_start(self, ctx: Any) -> None:
         self._ctx = ctx
         cfg = await self._read_config()
+        if cfg.active:
+            # Left on by a process that is gone: the operator may have taken
+            # the vehicle since, so only a new switch-on flies it again.
+            await ctx.config.set("active", False)
+            cfg = replace(cfg, active=False)
+            await ctx.events.publish(FOLLOW_STOPPED_TOPIC, {"reason": STOPPED_RESTARTED})
+            ctx.log.info("follow_me_switched_off", reason=STOPPED_RESTARTED)
         self._cfg = cfg
         self._cfg_read_at = fc_state.monotonic()
         self._active_camera = self._resolve_designate_camera(cfg.designate_camera)
 
         # Flight-controller state: attitude, the local NED position and
-        # velocity control runs in, the downward rangefinder (height above
-        # ground), the barometric altitude fallback, and the arm + mode state
-        # the command gate needs.
+        # velocity control runs in, and the arm + mode state the command gate
+        # needs.
         await ctx.mavlink.subscribe("ATTITUDE", self._on_attitude)
         await ctx.mavlink.subscribe("LOCAL_POSITION_NED", self._on_local_position)
-        await ctx.mavlink.subscribe("DISTANCE_SENSOR", self._on_distance_sensor)
-        await ctx.mavlink.subscribe("GLOBAL_POSITION_INT", self._on_global_position)
         await ctx.mavlink.subscribe("HEARTBEAT", self._on_heartbeat)
         # The GPS fix: without a 3-D fix the pilot flies at its GNSS-denied
         # cap, the limit a subject is judged faster than.
         await ctx.mavlink.subscribe("GPS_RAW_INT", self._on_gps_raw)
-        # The gimbal's reported boresight attitude, so the image-to-ground
-        # projection uses where the gimbal actually points.
-        await ctx.mavlink.subscribe("MOUNT_ORIENTATION", self._on_mount_orientation)
+        # The pilot's height above ground, which every goal's height and the
+        # ground range cue are built on.
+        await ctx.events.subscribe(HEIGHT_TOPIC, self._on_height)
 
         # Detection stream, with re-identification embeddings for the smart
         # re-acquire appearance match. The SDK has no unsubscribe, so we
@@ -333,17 +350,26 @@ class FollowMePlugin(FcStateMixin, ReadbackMixin, RecoveryMixin, SubjectMixin, F
 
         self._loop_task = asyncio.create_task(self._follow_loop())
         ctx.log.info("follow_me_started", camera=cfg.designate_camera)
-        await self._publish_state(
+        self._publish_state(
             cfg, phase=PHASE_IDLE, hold_reason=HOLD_INACTIVE, force=True
         )
 
-    async def _housekeeping(self, now: float) -> None:
-        await self._lease.update(self._ctx, self._lease_camera(), now)
+    def _on_background_error(self, lane: str, exc: Exception) -> None:
+        if self._ctx is not None:
+            self._ctx.log.warning("follow_me_request_failed", request=lane, error=str(exc))
+
+    def _housekeeping(self, now: float) -> None:
+        """Start what is due: the detection lease's renewal and the scan's
+        subscription."""
+        if self._lease.due(self._lease_camera(), now):
+            self._background.start(
+                "detection", lambda: self._lease.update(self._ctx, self._lease_camera(), now)
+            )
         if (
             not self._scan_subscribed
             and (now - self._scan_subscribe_tried_s) >= _SCAN_SUBSCRIBE_RETRY_S
         ):
-            await self._subscribe_scan(now)
+            self._background.start("scan", lambda: self._subscribe_scan(now))
 
     def _lease_camera(self) -> str | None:
         """The camera to hold a detection lease on: none while inactive,
@@ -450,6 +476,7 @@ class FollowMePlugin(FcStateMixin, ReadbackMixin, RecoveryMixin, SubjectMixin, F
             except asyncio.CancelledError:
                 pass
             self._loop_task = None
+        await self._background.close()
         self._tracker.drop()
         self._recovery = None
         self._filter.reset()
@@ -458,9 +485,10 @@ class FollowMePlugin(FcStateMixin, ReadbackMixin, RecoveryMixin, SubjectMixin, F
         if self._ctx is not None:
             await self._release_lease()
             await self._lease.release(self._ctx)
-            await self._publish_state(
+            self._publish_state(
                 self._cfg, phase=PHASE_IDLE, hold_reason=HOLD_INACTIVE, force=True
             )
+            await self._background.settle()
 
     # -- config -------------------------------------------------------
 
@@ -476,19 +504,31 @@ class FollowMePlugin(FcStateMixin, ReadbackMixin, RecoveryMixin, SubjectMixin, F
         self._nudges.settle(cfg)
         return self._nudges.apply_to(cfg)
 
-    async def _config_for_tick(self) -> FollowConfig:
-        """The per-drone config for one loop iteration: the full key set every
-        ``_CONFIG_REFRESH_S``, the live ``active`` toggle every tick."""
-        now = fc_state.monotonic()
+    def _refresh_config(self, now: float) -> None:
+        """Read the per-drone config for the coming iterations: the full key
+        set every ``_CONFIG_REFRESH_S``, the live ``active`` toggle else."""
+        epoch = self._config_epoch
+        self._background.start("config", lambda: self._load_config(now, epoch))
+
+    async def _load_config(self, now: float, epoch: int) -> None:
+        await self._nudges.write_back(self._ctx, now)
         if self._cfg is None or (now - self._cfg_read_at) >= _CONFIG_REFRESH_S:
-            self._cfg = await self._read_config()
-            self._cfg_read_at = now
-        else:
-            active = await self._ctx.config.get("active", None)
-            if active is not None:
-                self._cfg = replace(self._cfg, active=bool(active))
-            # A stick nudge reaches the next goal, not the next config read.
-            self._cfg = self._nudges.apply_to(self._cfg)
+            cfg = await self._read_config()
+            if epoch == self._config_epoch:
+                self._cfg = cfg
+                self._cfg_read_at = now
+            return
+        active = await self._ctx.config.get("active", None)
+        if active is not None and epoch == self._config_epoch:
+            self._cfg = replace(self._cfg, active=bool(active))
+
+    def _config_for_tick(self, now: float) -> FollowConfig | None:
+        """The config one loop iteration flies; ``None`` before the first is
+        read."""
+        if self._cfg is None:
+            return None
+        # A stick nudge reaches the next goal, not the next config read.
+        self._cfg = self._nudges.apply_to(self._cfg)
         self._active_camera = self._resolve_designate_camera(
             self._cfg.designate_camera
         )
@@ -506,6 +546,10 @@ class FollowMePlugin(FcStateMixin, ReadbackMixin, RecoveryMixin, SubjectMixin, F
         if not self._pose.position.is_fresh(now):
             return None
         return (self._pose.north_m, self._pose.east_m)
+
+    def _on_height(self, payload: dict[str, Any]) -> None:
+        """The pilot's height above ground (``flight.height``)."""
+        self._height.on_height(payload, fc_state.monotonic())
 
     def _on_overhead(self, payload: dict[str, Any]) -> None:
         """The pilot's overhead report (``flight.overhead``) for our lease."""
@@ -531,8 +575,7 @@ class FollowMePlugin(FcStateMixin, ReadbackMixin, RecoveryMixin, SubjectMixin, F
             self._last_frame_wh = frame_wh
         self._latest_batch = batch
         self._latest_batch_s = now
-        geometry = geometry_of(batch, configured_geometry(self._cfg))
-        self._geometry = geometry
+        self._camera = follow_camera(batch, self._cfg)
         tracked_id: int | None = None
         for det in batch.detections or ():
             if det.track_id is not None and det.lock_state is not None:
@@ -549,7 +592,7 @@ class FollowMePlugin(FcStateMixin, ReadbackMixin, RecoveryMixin, SubjectMixin, F
                         class_label=str(getattr(det, "class_label", "") or ""),
                         embedding=embedding_of(det),
                         ts_sensor_ms=sensor_ts_ms(batch),
-                        geometry=geometry,
+                        camera=self._camera,
                     )
                 break
         # During a recovery the tracks it gave up on (the lost one, which the

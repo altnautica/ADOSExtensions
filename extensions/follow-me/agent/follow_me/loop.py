@@ -17,34 +17,35 @@ Every tick (20 Hz) decides one of three things:
   goes inactive the lease is released and the pilot brakes to its own hold.
 
 The pilot revokes the lease on a pause, a stick takeover, land, RTH, an FC
-mode change or a dead plugin; the follow then switches itself off
-(``active=false``) and announces ``follow.stopped``.
+mode change or a dead plugin, and refuses it while the operator has taken the
+vehicle since switching the skill on, or while no obstacle sensor answers and
+avoidance is on; the follow then switches itself off (``active=false``) and
+announces ``follow.stopped``.
+
+Of all the plugin's requests a tick waits only for its goal, and for that no
+longer than :data:`follow_me.motion.GOAL_TIMEOUT_S`; the rest runs on
+:mod:`follow_me.background` lanes.
 """
 
 from __future__ import annotations
 
 import asyncio
 import math
-from collections import deque
-from dataclasses import dataclass, replace
 from typing import Any
 
 from ados.sdk import clock
 from ados.sdk.tracking import EffectiveLock, LockedTargetTracker
 
-from follow_me import fc_state, intent, mavlink_frames, setpoint
-from follow_me.camera import DEFAULT_GEOMETRY, CameraGeometry, exposure_fc_s
+from follow_me import fc_state, intent, setpoint
+from follow_me.camera import FollowCamera
 from follow_me.intent import VEL_MODE_COMMAND
-from follow_me.motion import LEASE_RETRY_S, SKILL_ID, Nudges, lease_error_reason
+from follow_me.motion import (
+    Nudges,
+)
 from follow_me.projection import TargetFix
-from follow_me.ranging import range_bearing_covariance
 from follow_me.reacquire import (
-    OVERLAP_IOU,
-    PERSON,
     Embedding,
-    blend_template,
-    box_iou,
-    template_may_update,
+    OthersSeen,
 )
 from follow_me.recovery import SEARCH_FF_SCALE, Recovery
 from follow_me.standoff import (
@@ -55,13 +56,12 @@ from follow_me.standoff import (
 )
 from follow_me.state import (
     FOLLOW_MODE_ORBIT,
-    FOLLOW_STOPPED_TOPIC,
     HOLD_CAMERA_LOST,
     HOLD_FC_DISARMED,
     HOLD_FC_STALE,
+    HOLD_GOAL_REFUSED,
+    HOLD_HEIGHT_UNKNOWN,
     HOLD_INACTIVE,
-    HOLD_LEASE_BUSY,
-    HOLD_LEASE_REFUSED,
     HOLD_LOCK_UNCERTAIN,
     HOLD_NO_LOCK,
     HOLD_NO_RANGE,
@@ -80,7 +80,7 @@ from follow_me.state import (
     FollowConfig,
 )
 from follow_me.subject import SubjectFeed, SubjectView
-from follow_me.target_filter import Cov2, TargetFilter, subject_max_speed_mps
+from follow_me.target_filter import TargetFilter
 
 # The fixed cadence the follow loop commands at, decoupled from the
 # inference rate so the setpoint stream is smooth regardless of detector
@@ -94,17 +94,11 @@ _LOOP_PERIOD = 1.0 / _LOOP_HZ
 # the outlier gate dropped) are ridden through on the prediction at full
 # speed: a stop there is what tilts the camera.
 _MEASUREMENT_STALE_S = 2.0
-# The camera is turned toward the latest sighting's measured bearing while
-# that sighting is at most this old (through a short unsure spell too);
-# after that the estimate's bearing takes over.
-_SIGHTING_YAW_S = 3.0
 # The follow ring the pilot's planner searches for detour goals that keep
 # the subject in view: ±90° around the follow angle, ±60° around the orbit
 # phase.
 _FOLLOW_SPAN_DEG = 90.0
 _ORBIT_SPAN_DEG = 60.0
-# Gimbal pointing is re-sent at most this often.
-_GIMBAL_PERIOD_S = 0.2
 # Detection-to-setpoint latencies outside this are clock mismatches, not
 # measurements, and are not reported.
 _MAX_LATENCY_MS = 10_000.0
@@ -117,32 +111,10 @@ SETPOINT_RATE_WINDOW_S = 2.0
 # follow just leased.
 _CAMERA_LOST_S = 2.0
 _CAMERA_START_GRACE_S = 5.0
-# A frame stamp more than this before its batch arrived is a clock mismatch:
-# the fix is placed at the batch's arrival instead.
-_MAX_EXPOSURE_AGE_S = 1.0
-# The range sigma a fix is fused with at the least. A recorded forest follow
-# measured 0.7-1.5 m (median) between consecutive fixes of a subject 7-30 m
-# away where the cues claimed about 0.4 m; fused at the cues' own figure that
-# noise went straight into the estimate and the goal.
-_MIN_RANGE_SIGMA_M = 0.75
-_MIN_RANGE_SIGMA_FRAC = 0.06
 # A goal point lies at least the standoff (or orbit radius) less this from
 # the subject's worst case (the nearest of its estimate as flown, its
 # undecayed prediction and a standing subject's centre).
 _GOAL_INSIDE_M = 1.0
-
-
-def fix_range_sigma(fix: TargetFix) -> float:
-    """The range sigma a fix is fused with: the part of its own that changes
-    from frame to frame, held to the measured floor."""
-    own = fix.range_sigma_m if fix.range_noise_m is None else fix.range_noise_m
-    return max(own, _MIN_RANGE_SIGMA_M, _MIN_RANGE_SIGMA_FRAC * fix.range_m)
-
-
-def fix_covariance(fix: TargetFix) -> Cov2:
-    """The north/east covariance a fix is fused with: its own, with the range
-    sigma held to the measured floor."""
-    return range_bearing_covariance(fix.bearing_rad, fix_range_sigma(fix), fix.cross_sigma_m)
 
 
 def _estimate_error(
@@ -163,50 +135,27 @@ def _estimate_error(
     )
 
 
-@dataclass(frozen=True)
-class Sighting:
-    """The engine-designated detection from the newest batch, with what the
-    shared lock gate does not keep."""
-
-    track_id: int
-    bbox: Any
-    camera_id: str
-    frame_wh: tuple[int, int] | None
-    ts_ms: int
-    received_s: float
-    confidence: float
-    class_label: str
-    embedding: Embedding | None
-    # The frame's sensor-clock stamp (ms), when the camera has one.
-    ts_sensor_ms: int | None = None
-    # The camera geometry the batch carried.
-    geometry: CameraGeometry = DEFAULT_GEOMETRY
-
-
 class FollowLoopMixin:
     """The follow-loop half of the plugin."""
 
     _ctx: Any
     _pose: fc_state.Pose
     _fc: fc_state.FcState
-    _rangefinder: fc_state.Rangefinder
     _tracker: LockedTargetTracker
     _filter: TargetFilter
     _filter_track_id: int | None
     _template: Embedding | None
-    _sighting: Sighting | None
+    _others: OthersSeen
     _measured_bbox: Any
     _last_fix: TargetFix | None
-    _last_fix_s: float
+    # Where the last sighting put the subject (north, east), aimed at.
+    _sighted_ne: tuple[float, float] | None
     _recovery: Recovery | None
     # When the current unsure spell began, or None while the lock is sure.
     _uncertain_since_s: float | None
-    _phase: str
     # The pilot's lease id as it sent it (pilot.v1: an unsigned integer),
     # passed back unchanged to goal_send and lease_release.
     _lease_id: int | str | None
-    _lease_tried_s: float
-    _lease_refusal: str | None
     _revoked_reason: str | None
     _nudges: Nudges
     _ref_heading: float | None
@@ -215,15 +164,8 @@ class FollowLoopMixin:
     _geom_tick_s: float | None
     _pending_latency_ts_ms: int | None
     _latency_ms: int | None
-    _last_gimbal_s: float
-    _setpoint_times: deque[float]
-    _goal_kind: str | None
-    _goal_refusal: tuple[str | None, str] | None
-    _latest_batch: Any
     _latest_batch_s: float
-    _commanded_gimbal: tuple[float, float] | None
-    _fc_clock: fc_state.FcClock
-    _geometry: CameraGeometry
+    _camera: FollowCamera
     _active_since_s: float | None
     _camera_lost: bool
     _subject_motion: Any
@@ -244,7 +186,9 @@ class FollowLoopMixin:
         while True:
             await clock.sleep(_LOOP_PERIOD)
             try:
-                await self._housekeeping(fc_state.monotonic())
+                now = fc_state.monotonic()
+                self._housekeeping(now)
+                self._refresh_config(now)
                 await self._tick()
             except asyncio.CancelledError:
                 raise
@@ -257,8 +201,10 @@ class FollowLoopMixin:
         # gate that produced it.
         now = fc_state.monotonic()
         if self._revoked_reason is not None:
-            await self._on_revoked_stop(now)
-        cfg = await self._config_for_tick()
+            self._on_revoked_stop()
+        cfg = self._config_for_tick(now)
+        if cfg is None:
+            return
         if not cfg.active:
             # A STOP or a lease revoke (which switches the follow off first)
             # ends here. The drone may be flown elsewhere before the follow is
@@ -276,7 +222,6 @@ class FollowLoopMixin:
                 cfg, now, phase=PHASE_IDLE, hold_reason=HOLD_INACTIVE, active=False
             )
             return
-        await self._nudges.write_back(self._ctx, now)
         if self._active_since_s is None:
             self._active_since_s = now
         if (
@@ -335,6 +280,9 @@ class FollowLoopMixin:
             return HOLD_FC_STALE
         if not self._fc.armed:
             return HOLD_FC_DISARMED
+        if self._agl(now) is None:
+            # Every goal's height is built on it.
+            return HOLD_HEIGHT_UNKNOWN
         return None
 
     async def _tick_follow(self, cfg: FollowConfig, now: float) -> None:
@@ -368,14 +316,14 @@ class FollowLoopMixin:
         # While the gate coasts on a frozen box (no new sighting) the box is
         # the same object; it is never re-projected through fresh attitude.
         if target.bbox is not self._measured_bbox:
-            self._measure_sighting(cfg, now, target.bbox)
+            self._measure_sighting(now, target.bbox)
         stale = not self._filter.initialized or (now - self._fused_s) > _MEASUREMENT_STALE_S
         if stale and not self._subject_measured(now, _MEASUREMENT_STALE_S):
             await self._hold(
                 cfg,
                 now,
                 phase=PHASE_HOLDING if self._filter.initialized else PHASE_ACQUIRING,
-                hold_reason=HOLD_NO_RANGE,
+                hold_reason=self._camera.range_refusal() or HOLD_NO_RANGE,
                 lock_state=LOCK_LOCKED,
             )
             return
@@ -387,8 +335,10 @@ class FollowLoopMixin:
         self._filter.reset()
         self._filter_track_id = track_id
         self._template = None
+        self._others.clear()
         self._measured_bbox = None
         self._last_fix = None
+        self._sighted_ne = None
         self._uncertain_since_s = None
         self._latency_ms = None
         self._pending_latency_ts_ms = None
@@ -449,170 +399,6 @@ class FollowLoopMixin:
             yaw_rad=self._sighted_bearing(now),
         )
 
-    def _measure_sighting(self, cfg: FollowConfig, now: float, bbox: Any) -> None:
-        self._measured_bbox = bbox
-        s = self._sighting if (self._sighting and self._sighting.bbox is bbox) else None
-        frame_w, frame_h = s.frame_wh if (s and s.frame_wh) else self._frame_size()
-        # The box is projected through the attitude its frame was exposed at,
-        # with the geometry of the camera that took it.
-        exposed_s = self._exposure_s(s.ts_ms, s.ts_sensor_ms) if s else None
-        geometry = s.geometry if s else self._geometry
-        fix = self._measure_box(cfg, now, bbox, frame_w, frame_h, geometry, exposed_s)
-        if fix is None:
-            return
-        if s is not None:
-            self._filter.max_speed_mps = subject_max_speed_mps(s.class_label)
-        # The fix is placed from where the vehicle was when the frame was
-        # exposed, and at that time; the filter carries it on to now, which
-        # also takes the detector's latency out of the estimate.
-        t_fix = s.received_s if s else now
-        t_exposed = self._host_exposure_s(s, exposed_s) if s else None
-        if t_exposed is not None:
-            t_fix = t_exposed
-        back = max(0.0, now - t_fix)
-        north = self._pose.north_m - self._pose.vn_mps * back + fix.offset_north_m
-        east = self._pose.east_m - self._pose.ve_mps * back + fix.offset_east_m
-        cov = fix_covariance(fix)
-        fused = self._filter.update(t_fix, north, east, cov)
-        if fused:
-            self._fused_s = now
-        scatter = self._filter.scatter_measured
-        if scatter is not None:
-            # The range scatter in metres: how far the fixes really scatter
-            # along the line of sight (see follow_me.range_tier).
-            self._range_tier.update(scatter * fix_range_sigma(fix), settled=self._filter.scatter_settled)
-        # Every fix, fused or gated out: a subject breaking into a run puts
-        # its first fixes outside the gate.
-        est = self._filter.last_estimate()
-        speed = math.hypot(est[2], est[3]) if est is not None else 0.0
-        self._still.add_fix(now, north, east, cov, speed, fused=fused)
-        # The measured motion, unclamped by the filter's speed cap, for the
-        # faster-than-the-limit check.
-        self._subject_motion.record(t_fix, north, east, fix.range_m)
-        self._last_fix = fix
-        self._last_fix_s = now
-        if s is not None:
-            if s.ts_ms > 0:
-                self._pending_latency_ts_ms = s.ts_ms
-            if s.embedding is not None and template_may_update(
-                lock_state=LOCK_LOCKED,
-                confidence=s.confidence,
-                occlusion_hint=None,
-                others_near=self._others_near(bbox),
-            ):
-                self._template = blend_template(self._template, s.embedding)
-
-    def _host_exposure_s(self, s: Sighting, exposed_fc_s: float | None) -> float | None:
-        """A sighting's exposure on the host clock, or None when no stamp
-        places it within _MAX_EXPOSURE_AGE_S before its receipt."""
-        offset = self._fc_clock.offset_s
-        if exposed_fc_s is not None and offset is not None:
-            t = exposed_fc_s + offset
-        elif s.ts_ms > 0:
-            t = s.ts_ms / 1000.0
-        else:
-            return None
-        return t if 0.0 <= s.received_s - t <= _MAX_EXPOSURE_AGE_S else None
-
-    def _exposure_s(self, ts_ms: int, ts_sensor_ms: int | None) -> float | None:
-        """A frame's exposure on the flight-controller clock, or None (the
-        latest attitude) while that clock is not yet known."""
-        return exposure_fc_s(ts_ms, ts_sensor_ms, self._fc_clock.offset_s)
-
-    def _others_near(self, bbox: Any) -> int:
-        """People in the newest batch whose box overlaps the subject's."""
-        batch = self._latest_batch
-        n = 0
-        for det in getattr(batch, "detections", None) or ():
-            other = getattr(det, "bbox", None)
-            if other is None or other is bbox or getattr(det, "class_label", None) != PERSON:
-                continue
-            if box_iou(bbox, other) > OVERLAP_IOU:
-                n += 1
-        return n
-    def _sighted_bearing(self, now: float) -> float | None:
-        """The bearing the latest sighting measured (through the attitude its
-        frame was exposed at), while it is recent enough to aim at.
-
-        The camera is aimed along the measured line of sight, not at the
-        filtered position: the bearing comes straight from the box and the
-        attitude, while the position also carries the range's noise, so a
-        wrong range or velocity cannot turn the subject out of the frame."""
-        fix = self._last_fix
-        if fix is None or (now - self._last_fix_s) > _SIGHTING_YAW_S:
-            return None
-        return fix.bearing_rad
-
-    # -- the pilot motion lease -----------------------------------------
-
-    async def _ensure_lease(self, now: float) -> str | None:
-        """Hold the pilot's motion lease; the hold reason when it is refused."""
-        if self._lease_id is not None:
-            return None
-        if self._lease_refusal is not None and (now - self._lease_tried_s) < LEASE_RETRY_S:
-            return self._lease_refusal
-        self._lease_tried_s = now
-        try:
-            reply = await self._ctx.flight.lease_acquire(kind="motion", skill_id=SKILL_ID)
-        except Exception as exc:  # noqa: BLE001
-            self._ctx.log.warning("follow_me_lease_error", error=str(exc))
-            reply = None
-        if isinstance(reply, dict) and reply.get("ok") and reply.get("lease_id"):
-            self._lease_id = reply["lease_id"]
-            self._lease_refusal = None
-            self._ctx.log.info("follow_me_lease_acquired", lease_id=self._lease_id)
-            return None
-        err = lease_error_reason(reply)
-        self._lease_refusal = HOLD_LEASE_BUSY if err == "busy" else HOLD_LEASE_REFUSED
-        self._ctx.log.info("follow_me_lease_refused", err=err)
-        return self._lease_refusal
-
-    async def _release_lease(self) -> None:
-        lease_id = self._lease_id
-        self._lease_refusal = None
-        if lease_id is None:
-            return
-        self._lease_id = None
-        try:
-            await self._ctx.flight.lease_release(lease_id)
-        except Exception as exc:  # noqa: BLE001
-            self._ctx.log.warning("follow_me_lease_release_error", error=str(exc))
-
-    def _on_lease_revoked(self, payload: dict[str, Any]) -> None:
-        if self._lease_id is None or str(payload.get("lease_id")) != str(self._lease_id):
-            return
-        self._lease_id = None
-        self._revoked_reason = str(payload.get("reason") or "revoked")
-
-    def _on_sticks(self, payload: dict[str, Any]) -> None:
-        if self._lease_id is None or str(payload.get("lease_id")) != str(self._lease_id):
-            return
-        if self._cfg is None:
-            return
-        # A distance or radius is nudged from the one flown, never below the
-        # range's minimum.
-        self._nudges.on_sticks(
-            self._nudges.apply_to(self._cfg),
-            payload.get("axes"),
-            fc_state.monotonic(),
-            least_standoff_m=self._range_tier.min_standoff_m,
-        )
-
-    async def _on_revoked_stop(self, now: float) -> None:
-        """The pilot took the vehicle back: switch the skill off so every
-        surface's toggle follows, and say why."""
-        reason = self._revoked_reason
-        self._revoked_reason = None
-        self._ctx.log.info("follow_me_lease_revoked", reason=reason)
-        setter = getattr(self._ctx.config, "set", None)
-        if setter is not None:
-            await setter("active", False)
-        if self._cfg is not None:
-            self._cfg = replace(self._cfg, active=False)
-        self._recovery = None
-        self._uncertain_since_s = None
-        await self._ctx.events.publish(FOLLOW_STOPPED_TOPIC, {"reason": reason})
-
     # -- commanding and holding ----------------------------------------
 
     def _reset_geometry(self) -> None:
@@ -639,6 +425,7 @@ class FollowLoopMixin:
         self,
         cfg: FollowConfig,
         now: float,
+        agl: float,
         x: list[float],
         p: list[list[float]],
         ff_scale: float,
@@ -647,7 +434,6 @@ class FollowLoopMixin:
         """The goal round the estimate ``x``/``p``: the engine's subject state
         when ``subject`` is given (its spread as it states it), else the
         follow's own filter."""
-        agl, _src = self._agl(now)
         dt = self._geometry_dt(cfg, now)
         if self._filter.restarts != self._restarts_seen:
             # The estimate started over: the pace and the command smoothed
@@ -861,6 +647,17 @@ class FollowLoopMixin:
                 cfg, now, phase=PHASE_HOLDING, hold_reason=refusal, lock_state=lock_state
             )
             return
+        height = self._agl(now)
+        if height is None:
+            await self._hold(
+                cfg,
+                now,
+                phase=PHASE_HOLDING,
+                hold_reason=HOLD_HEIGHT_UNKNOWN,
+                lock_state=lock_state,
+            )
+            return
+        agl = height[0]
         x, p = pred
         if not self._range_tier.engaged:
             # The first goal: the minimum standoff starts from where the
@@ -871,8 +668,7 @@ class FollowLoopMixin:
                 cfg.orbit_radius_m if orbit else cfg.follow_distance_m,
             )
             cfg = self._range_tier.apply_to(cfg)
-        agl, _src = self._agl(now)
-        await self._send_goal(self._goal(cfg, now, x, p, ff_scale, subject), now)
+        goal_refused = await self._send_goal(self._goal(cfg, now, agl, x, p, ff_scale, subject), now)
         if self._pending_latency_ts_ms is not None:
             # Both clocks are the host's monotonic clock (the engine stamps
             # frames with CLOCK_MONOTONIC).
@@ -881,14 +677,15 @@ class FollowLoopMixin:
                 int(round(latency)) if 0.0 <= latency <= _MAX_LATENCY_MS else None
             )
             self._pending_latency_ts_ms = None
-        await self._point_gimbal(cfg, now, x[0], x[1], agl)
-        await self._publish_state(
+        self._point_gimbal(cfg, now, x[0], x[1], agl)
+        self._publish_state(
             cfg,
             now=now,
             active=True,
             phase=phase,
             lock_state=lock_state,
-            commanding=True,
+            commanding=not goal_refused,
+            hold_reason=HOLD_GOAL_REFUSED,
             predicted_bbox=predicted_bbox,
         )
 
@@ -943,7 +740,7 @@ class FollowLoopMixin:
                 },
                 now,
             )
-        await self._publish_state(
+        self._publish_state(
             cfg,
             now=now,
             active=active,
@@ -954,67 +751,6 @@ class FollowLoopMixin:
             force=force,
         )
 
-    async def _send_goal(self, goal: dict[str, Any], now: float) -> None:
-        """Send one goal under the lease and count it toward the published
-        send rate (the read-back is where a bench reads the rate). Any goal
-        but a hold ends the hold, so the next one latches where it begins.
-        A refused goal is logged once per kind and reason and leaves no
-        `goal_kind`: the pilot is not flying it."""
-        lease_id = self._lease_id
-        if lease_id is None:
-            return
-        kind = goal.get("kind")
-        if kind != "position":
-            self._hold_point = None
-        try:
-            reply = await self._ctx.flight.goal_send(lease_id, goal)
-        except Exception as exc:  # noqa: BLE001 - the host rejected it at decode
-            reply = {"ok": False, "err": str(exc)}
-        self._setpoint_times.append(now)
-        if isinstance(reply, dict) and not reply.get("ok", True):
-            refusal = (kind, lease_error_reason(reply))
-            if refusal != self._goal_refusal:
-                self._ctx.log.warning("follow_me_goal_refused", kind=kind, err=refusal[1])
-            self._goal_refusal = refusal
-            self._goal_kind = None
-            return
-        if self._goal_refusal is not None:
-            self._ctx.log.info("follow_me_goal_accepted", kind=kind)
-        self._goal_refusal = None
-        self._goal_kind = kind
-
-    async def _point_gimbal(
-        self, cfg: FollowConfig, now: float, north: float, east: float, agl: float
-    ) -> None:
-        if not cfg.gimbal_point or (now - self._last_gimbal_s) < _GIMBAL_PERIOD_S:
-            return
-        dn = north - self._pose.north_m
-        de = east - self._pose.east_m
-        pitch_deg, yaw_deg = mavlink_frames.gimbal_angles_for_target(
-            slant_range_m=math.hypot(math.hypot(dn, de), agl),
-            agl_m=agl,
-            bearing_rad=math.atan2(de, dn),
-            vehicle_yaw_rad=self._pose.yaw,
-        )
-        await self._send_gimbal(now, pitch_deg, yaw_deg)
-
-    async def _send_gimbal(self, now: float, pitch_deg: float, yaw_deg: float) -> None:
-        """Point the gimbal (pitch negative = down, yaw relative to the
-        vehicle), at most every _GIMBAL_PERIOD_S."""
-        if (now - self._last_gimbal_s) < _GIMBAL_PERIOD_S:
-            return
-        # Cached in the projection convention (pitch positive = down) as the
-        # boresight estimate until the FC reports a real gimbal attitude.
-        self._commanded_gimbal = (-pitch_deg, yaw_deg)
-        self._last_gimbal_s = now
-        try:
-            await self._ctx.mavlink.send(
-                mavlink_frames.build_gimbal_pitchyaw(pitch_deg=pitch_deg, yaw_deg=yaw_deg)
-            )
-        except Exception as exc:  # noqa: BLE001
-            # A missing gimbal component is non-fatal: the body-only follow
-            # continues.
-            self._ctx.log.info("follow_me_gimbal_skipped", error=str(exc))
 
 
-__all__ = ["FollowLoopMixin", "Sighting"]
+__all__ = ["FollowLoopMixin"]

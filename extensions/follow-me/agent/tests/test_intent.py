@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from ados.sdk.vision import Detection, DetectionBatch
 from follow_fakes import (
+    FRONT,
     _arm_guided,
     _bbox_center_frame,
     _Ctx,
@@ -17,6 +18,7 @@ from follow_fakes import (
     _make_plugin,
     _state_events,
     _telemetry_config,
+    tick,
 )
 
 from follow_me import intent
@@ -142,6 +144,7 @@ async def _follow_one_tick(
     plugin._on_batch(
         DetectionBatch(
             model_id="coco-person",
+            camera_pose=FRONT,
             camera_id="uvc-0",
             frame_id=1,
             ts_ms=int(clock.now * 1000) - 80,
@@ -158,7 +161,7 @@ async def _follow_one_tick(
             ],
         )
     )
-    await plugin._tick()
+    await tick(plugin)
     return ctx
 
 
@@ -206,7 +209,8 @@ async def test_a_refused_goal_is_logged_and_names_no_goal_kind(
         monkeypatch, goal_reply={"ok": False, "err": "not_holder"}
     )
     state = _state_events(ctx)[-1]
-    assert state["commanding"] is True
+    assert state["commanding"] is False
+    assert (state["hold_reason"], state["refusal"]) == ("goal-refused", "not_holder")
     assert state["goal_kind"] is None
     refused = [r for r in ctx.log.records if r[1] == "follow_me_goal_refused"]
     assert refused == [

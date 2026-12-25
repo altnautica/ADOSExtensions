@@ -25,7 +25,9 @@ import { useEffect, useState, type CSSProperties } from "react";
 
 import type { PluginContext } from "@altnautica/plugin-sdk";
 
+import { AwaitPrompt } from "./AwaitPrompt";
 import { FOLLOW_STALE_MS, useFollowState } from "./follow-state";
+import { isStaleHold } from "./hold-reasons";
 import {
   card,
   labelRow,
@@ -36,16 +38,12 @@ import {
 } from "./style";
 import {
   RECOVERY_PHASES,
-  holdReasonLabelKey,
-  isStaleHold,
-  modeSummary,
   type FollowState,
   type HeightReason,
   type SubjectSource,
   type StandoffReason,
 } from "./types";
-
-type Translate = (key: string, params?: Record<string, string | number>) => string;
+import { holdText, modeSummary, type Translate } from "./words";
 
 const DASH = "—";
 
@@ -73,9 +71,6 @@ function withStandoffReason(value: string, f: FollowState | null, t: Translate):
   const key = f.standoffReason ? STANDOFF_REASON_KEYS[f.standoffReason] : "metrics.standoffRaised";
   return `${value} · ${t(key, { min: f.standoffMinM.toFixed(1) })}`;
 }
-
-/** The host command that writes this plugin's own per-drone config. */
-const CONFIG_WRITE = "plugin.config.write";
 
 export interface FollowMeTabProps {
   ctx: PluginContext;
@@ -139,91 +134,6 @@ export function FollowMeTab({
         status={status}
       />
     </div>
-  );
-}
-
-/** The hold-for-the-operator prompt: why the follow stopped, and what the
- * operator can do about it. Nothing is sent until a button is pressed. */
-function AwaitPrompt({
-  t,
-  ctx,
-  follow,
-}: {
-  t: Translate;
-  ctx: PluginContext;
-  follow: FollowState;
-}): JSX.Element {
-  const [error, setError] = useState<string | null>(null);
-  const send = (command: string, args: unknown): void => {
-    setError(null);
-    ctx.command.send(command, args).catch((e: unknown) => {
-      setError(t("prompt.notSent", { reason: e instanceof Error ? e.message : String(e) }));
-    });
-  };
-  const reason = follow.holdReason ?? "awaiting-operator";
-  // Nothing to resume from with no prediction left or no frames to search
-  // in, and in strict re-acquire a resumed search gives up again at once.
-  const canResume =
-    reason !== "no-range" && reason !== "camera-lost" && follow.reacquireMode !== "strict";
-  const button: CSSProperties = {
-    font: "inherit",
-    fontSize: "0.8rem",
-    padding: "0.3rem 0.6rem",
-    borderRadius: "0.35rem",
-    border: "1px solid var(--border-default, #222222)",
-    background: "var(--bg-secondary, #101010)",
-    color: "inherit",
-    cursor: "pointer",
-  };
-  return (
-    <section
-      style={{ ...card, borderColor: "var(--status-error, #F25050)" }}
-      data-testid="fm-prompt"
-      role="alert"
-    >
-      <h3 style={{ ...sectionTitle, color: "var(--status-error, #F25050)" }} data-testid="fm-prompt-title">
-        {t("prompt.title")}
-      </h3>
-      <p style={{ margin: "0 0 0.5rem", fontSize: "0.8rem" }} data-testid="fm-prompt-body">
-        {t(`prompt.body.${reason}`)}
-      </p>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem" }}>
-        {canResume ? (
-          <button
-            type="button"
-            style={button}
-            data-testid="fm-prompt-resume"
-            onClick={() =>
-              send(CONFIG_WRITE, { key: "operator_resume_seq", value: follow.operatorResumeSeq + 1 })
-            }
-          >
-            {t("prompt.action.resume")}
-          </button>
-        ) : null}
-        <button type="button" style={button} data-testid="fm-prompt-rth" onClick={() => send("rtl", {})}>
-          {t("prompt.action.rth")}
-        </button>
-        <button type="button" style={button} data-testid="fm-prompt-land" onClick={() => send("land", {})}>
-          {t("prompt.action.land")}
-        </button>
-        <button
-          type="button"
-          style={button}
-          data-testid="fm-prompt-stop"
-          onClick={() => send(CONFIG_WRITE, { key: "active", value: false })}
-        >
-          {t("prompt.action.stop")}
-        </button>
-      </div>
-      <p style={{ margin: "0.5rem 0 0", fontSize: "0.7rem", ...mutedLabel }} data-testid="fm-prompt-redesignate">
-        {t("prompt.action.redesignate")}
-      </p>
-      {error ? (
-        <p style={{ margin: "0.4rem 0 0", fontSize: "0.75rem", color: "var(--status-error, #F25050)" }} data-testid="fm-prompt-error">
-          {error}
-        </p>
-      ) : null}
-    </section>
   );
 }
 
@@ -350,7 +260,7 @@ function MetricsSection({
             }}
             data-testid="fm-hold-reason"
           >
-            {t(holdReasonLabelKey(f.holdReason))}
+            {holdText(f, t)}
           </span>
         </div>
       ) : null}
@@ -417,22 +327,24 @@ function MetricsSection({
         value={
           f?.aglM == null
             ? DASH
-            : `${meters(f.aglM)} · ${t(`agl.${f.aglSource ?? "baro"}`)}`
+            : f.aglSource == null
+              ? meters(f.aglM)
+              : `${meters(f.aglM)} · ${t(`agl.${f.aglSource}`)}`
         }
         testId="fm-agl"
       />
       <MetricRow
         label={t("metrics.cameraGeometry")}
         value={
-          f?.cameraHfovDeg == null ||
-          f.cameraMountPitchDeg == null ||
-          f.cameraGeometrySource == null
+          f === null
             ? DASH
-            : [
-                t("unit.deg", { value: f.cameraHfovDeg.toFixed(0) }),
-                t("unit.deg", { value: f.cameraMountPitchDeg.toFixed(0) }),
-                t(`geometry.${f.cameraGeometrySource}`),
-              ].join(" · ")
+            : f.cameraHfovDeg == null || f.cameraMountPitchDeg == null || f.cameraGeometrySource == null
+              ? t("geometry.none")
+              : [
+                  t("unit.deg", { value: f.cameraHfovDeg.toFixed(0) }),
+                  t("unit.deg", { value: f.cameraMountPitchDeg.toFixed(0) }),
+                  t(`geometry.${f.cameraGeometrySource}`),
+                ].join(" · ")
         }
         testId="fm-camera-geometry"
       />
@@ -445,6 +357,9 @@ function MetricsSection({
         }
         testId="fm-target-speed"
       />
+      <p style={{ margin: 0, fontSize: "0.7rem", ...mutedLabel }} data-testid="fm-tuned-speed">
+        {t("metrics.tunedSpeed")}
+      </p>
       <MetricRow
         label={t("metrics.latency")}
         value={

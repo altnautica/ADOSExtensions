@@ -19,6 +19,7 @@ from follow_fakes import (
     _make_plugin,
     _state_events,
     _telemetry_config,
+    tick,
 )
 from follow_sim import fly
 from test_follow_v03 import _feed, _follow_one, _fresh, _person
@@ -294,7 +295,7 @@ async def _lose(plugin: follow_me.FollowMePlugin, clock: _Clock, record: Any) ->
     _fresh(plugin)
     _feed(plugin, _person(track_id=7, lock_state=LOCK_LOST))
     plugin._on_subject(record)
-    await plugin._tick()
+    await tick(plugin)
 
 
 @pytest.mark.asyncio
@@ -324,7 +325,7 @@ async def test_the_beacon_alone_keeps_following_a_lost_lock_and_says_so(
     clock.advance(SUBJECT_FRESH_S + 0.05)
     _fresh(plugin)
     _feed(plugin, _person(track_id=7, lock_state=LOCK_LOST))
-    await plugin._tick()
+    await tick(plugin)
     assert plugin._recovery is not None
     assert _state_events(ctx)[-1]["phase"] == PHASE_PREDICTING
 
@@ -362,7 +363,7 @@ async def test_a_recovery_predicts_with_the_subject_state(monkeypatch: Any) -> N
     _fresh(plugin)
     _feed(plugin)
     plugin._on_subject(_state(clock.now, age_s=0.3, **coast))
-    await plugin._tick()
+    await tick(plugin)
     goal = ctx.flight.setpoints[-1]
     assert goal["kind"] == "vantage"
     assert _state_events(ctx)[-1]["phase"] == PHASE_REPOSITIONING

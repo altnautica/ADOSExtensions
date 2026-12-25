@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from ados.sdk.vision import BoundingBox, Detection, DetectionBatch
 from follow_fakes import (
+    FRONT,
     _arm_guided,
     _bbox_center_frame,
     _Ctx,
@@ -16,6 +17,7 @@ from follow_fakes import (
     _make_plugin,
     _state_events,
     _telemetry_config,
+    tick,
 )
 
 from follow_me import FollowMePlugin
@@ -45,6 +47,7 @@ def _feed(plugin: FollowMePlugin, clock: Any, bbox: BoundingBox | None = None) -
     plugin._on_batch(
         DetectionBatch(
             model_id="coco-person",
+            camera_pose=FRONT,
             camera_id="uvc-0",
             frame_id=1,
             ts_ms=int(clock.now * 1000),
@@ -68,14 +71,14 @@ async def _tick(plugin: FollowMePlugin, clock: Any, dt: float = 0.05) -> None:
     _level_pose(plugin)
     _arm_guided(plugin)
     _feed(plugin, clock)
-    await plugin._tick()
+    await tick(plugin)
 
 
 @pytest.mark.asyncio
 async def test_lease_acquire_goals_at_20_hz_then_revoke_switches_off(
     monkeypatch: Any,
 ) -> None:
-    ctx = _Ctx(config=_cfg())
+    ctx = _Ctx(config=_cfg(active=False))
     plugin = _make_plugin(ctx)
     plugin._active_camera = "uvc-0"
     clock = _install_clock(monkeypatch)
@@ -84,6 +87,8 @@ async def test_lease_acquire_goals_at_20_hz_then_revoke_switches_off(
     assert LEASE_REVOKED_TOPIC in ctx.events.subscriptions
     assert STICKS_TOPIC in ctx.events.subscriptions
     assert ctx.flight.sticks_subscribed
+    # The operator switches the skill on after the plugin is up.
+    await ctx.config.set("active", True)
 
     for _ in range(20):
         await _tick(plugin, clock)
@@ -134,6 +139,61 @@ async def test_a_busy_lease_holds_and_retries_once_a_second(monkeypatch: Any) ->
         await _tick(plugin, clock)
     assert len(ctx.flight.acquires) == 2
     assert ctx.flight.goal_leases[-1] == 8
+
+
+@pytest.mark.asyncio
+async def test_a_restart_switches_a_follow_left_on_off(monkeypatch: Any) -> None:
+    ctx = _Ctx(config=_cfg(active=True))
+    plugin = _make_plugin(ctx)
+    plugin._active_camera = "uvc-0"
+    clock = _install_clock(monkeypatch)
+    await plugin.on_start(ctx)
+    plugin._loop_task.cancel()
+    assert ctx.config._values["active"] is False
+    stopped = [p for (t, p) in ctx.events.published if t == FOLLOW_STOPPED_TOPIC]
+    assert stopped == [{"reason": "restarted"}]
+    # The engine still holds the lock and the vehicle is armed: nothing flies.
+    for _ in range(40):
+        await _tick(plugin, clock)
+    assert not ctx.flight.acquires and not ctx.flight.setpoints
+    # A new switch-on does.
+    await ctx.config.set("active", True)
+    await _tick(plugin, clock)
+    assert len(ctx.flight.acquires) == 1 and ctx.flight.setpoints
+
+
+@pytest.mark.asyncio
+async def test_a_start_with_the_follow_off_announces_nothing(monkeypatch: Any) -> None:
+    ctx = _Ctx(config=_cfg(active=False))
+    plugin = _make_plugin(ctx)
+    _install_clock(monkeypatch)
+    await plugin.on_start(ctx)
+    plugin._loop_task.cancel()
+    assert not [p for (t, p) in ctx.events.published if t == FOLLOW_STOPPED_TOPIC]
+
+
+@pytest.mark.parametrize("err", ["operator_hold", "no_obstacle_data"])
+@pytest.mark.asyncio
+async def test_a_refusal_only_the_operator_can_settle_switches_the_follow_off(
+    monkeypatch: Any, err: str
+) -> None:
+    # The operator took the vehicle after switching the follow on, or no
+    # obstacle sensor answers; asking again every second would leave a follow
+    # that looks on, never flies, and takes the vehicle once the cause passes.
+    ctx = _Ctx(config=_cfg())
+    ctx.flight.acquire_reply = {"ok": False, "err": err}
+    plugin = _make_plugin(ctx)
+    plugin._active_camera = "uvc-0"
+    clock = _install_clock(monkeypatch)
+    for _ in range(40):
+        await _tick(plugin, clock)
+    assert ctx.config._values["active"] is False
+    assert len(ctx.flight.acquires) == 1 and not ctx.flight.setpoints
+    stopped = [p for (t, p) in ctx.events.published if t == FOLLOW_STOPPED_TOPIC]
+    assert stopped == [{"reason": err}]
+    refused = [s for s in _state_events(ctx) if s["hold_reason"] == "lease-refused"]
+    assert refused and refused[0]["refusal"] == err
+    assert _state_events(ctx)[-1]["refusal"] is None
 
 
 @pytest.mark.asyncio

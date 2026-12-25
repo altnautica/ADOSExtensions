@@ -6,17 +6,50 @@ delivery builders, and a controllable clock.
 from __future__ import annotations
 
 import time
+from types import SimpleNamespace
 from typing import Any
 
 from pymavlink.dialects.v20 import common as mavlink2
 
-from ados.sdk.vision import BoundingBox, Detection, DetectionBatch
+from ados.sdk.vision import BoundingBox, CameraPose, Detection, DetectionBatch
 
 import follow_me
+from follow_me.camera import follow_camera
+from follow_me.height import AGL_EKF, AGL_RANGEFINDER
 from follow_me.state import (
     FOLLOW_STATE_TOPIC,
     LOCK_LOCKED,
 )
+
+
+def camera_pose(
+    pitch_deg: float | None = -15.0,
+    yaw_deg: float | None = 0.0,
+    *,
+    hfov_deg: float | None = 87.0,
+    calibrated: bool = True,
+    gimbal: bool = False,
+    stabilised: bool = False,
+    yaw_frame: str = "vehicle",
+    zoom: float | None = 1.0,
+) -> CameraPose:
+    """A camera pose as the agent stamps it on a batch: by default a front
+    camera fixed 15° below the nose, 87° wide."""
+    return CameraPose(
+        camera_id="uvc-0",
+        stamp_ns=0,
+        calibrated=calibrated,
+        gimbal=gimbal,
+        stabilised=stabilised,
+        yaw_frame=yaw_frame,
+        pitch_deg=pitch_deg,
+        yaw_deg=yaw_deg,
+        hfov_deg=hfov_deg,
+        zoom=zoom,
+    )
+
+
+FRONT = camera_pose()
 
 
 class _Log:
@@ -131,6 +164,7 @@ class _Vision:
         *,
         class_label: str = "",
         confidence: float = 1.0,
+        continues: bool = False,
     ) -> dict:
         self.designate_calls.append(
             {
@@ -138,6 +172,7 @@ class _Vision:
                 "bbox": bbox,
                 "class_label": class_label,
                 "confidence": confidence,
+                "continues": continues,
             }
         )
         return dict(self._designate_result)
@@ -186,22 +221,6 @@ def _attitude(
     )
 
 
-def _global_position(lat_deg: float, lon_deg: float, rel_alt_m: float) -> dict[str, Any]:
-    return _delivery(
-        mavlink2.MAVLink_global_position_int_message(
-            0,
-            int(round(lat_deg * 1e7)),
-            int(round(lon_deg * 1e7)),
-            0,
-            int(round(rel_alt_m * 1000)),
-            0,
-            0,
-            0,
-            0,
-        )
-    )
-
-
 def _heartbeat(
     *, base_mode: int, custom_mode: int, autopilot: int, mav_type: int = 2
 ) -> dict[str, Any]:
@@ -210,10 +229,6 @@ def _heartbeat(
             mav_type, autopilot, base_mode, custom_mode, 4, 3
         )
     )
-
-
-def _mount_orientation(pitch_deg: float, yaw_deg: float) -> dict[str, Any]:
-    return _delivery(mavlink2.MAVLink_mount_orientation_message(0, 0.0, pitch_deg, yaw_deg, 0.0))
 
 
 def _gps_raw(fix_type: int) -> dict[str, Any]:
@@ -230,19 +245,18 @@ def _local_position(
     )
 
 
-def _distance_sensor(distance_m: float, orientation: int = 25) -> dict[str, Any]:
-    return _delivery(
-        mavlink2.MAVLink_distance_sensor_message(
-            0, 5, 1200, int(round(distance_m * 100)), 10, 0, orientation, 0
-        )
-    )
+def _pilot_height(
+    plugin: follow_me.FollowMePlugin, agl_m: float | None, source: str | None = AGL_RANGEFINDER
+) -> None:
+    """One height report from the pilot, as the host delivers it."""
+    plugin._on_height({"agl_m": agl_m, "agl_source": source})
 
 
 def _level_pose(plugin: follow_me.FollowMePlugin) -> None:
     """Give the plugin a usable, level vehicle pose at altitude."""
     plugin._on_attitude(_attitude(0.0, 0.0, 0.0))
     plugin._on_local_position(_local_position(0.0, 0.0, -20.0))
-    plugin._on_global_position(_global_position(12.0, 77.0, 20.0))
+    _pilot_height(plugin, 20.0, AGL_EKF)
 
 
 def _arm_guided(
@@ -265,9 +279,29 @@ def _bbox_center_frame() -> BoundingBox:
 
 
 def _make_plugin(ctx: _Ctx) -> follow_me.FollowMePlugin:
+    """A plugin on ``ctx`` that has seen a frame of the front camera."""
     plugin = follow_me.FollowMePlugin()
     plugin._ctx = ctx
+    plugin._camera = follow_camera(SimpleNamespace(camera_pose=FRONT), None)
     return plugin
+
+
+def _see_camera(plugin: follow_me.FollowMePlugin, pose: CameraPose | None) -> None:
+    """A frame with nobody in it, taken through a camera at ``pose``."""
+    plugin._on_batch(
+        DetectionBatch(
+            model_id="coco-person", camera_id="uvc-0", frame_id=1, ts_ms=0, camera_pose=pose
+        )
+    )
+
+
+async def tick(plugin: follow_me.FollowMePlugin) -> None:
+    """One loop iteration with every request it starts answered: the config
+    is read before it decides, and what it posts is out when it returns."""
+    plugin._refresh_config(follow_me.fc_state.monotonic())
+    await plugin._background.settle()
+    await plugin._tick()
+    await plugin._background.settle()
 
 
 class _Clock:
@@ -362,9 +396,8 @@ def _spy_projection(monkeypatch: Any) -> dict[str, Any]:
         captured.clear()
         captured.update(kwargs)
         cam = kwargs["cam"]
-        captured["gimbal_pitch_deg"] = cam.gimbal_pitch_deg
-        captured["gimbal_yaw_deg"] = cam.gimbal_yaw_deg
-        captured["mount_pitch_deg"] = cam.mount_pitch_deg
+        captured["camera_pitch_deg"] = cam.camera_pitch_deg
+        captured["camera_yaw_deg"] = cam.camera_yaw_deg
         return real(**kwargs)
 
     monkeypatch.setattr(follow_me.projection, "measure_target", spy)

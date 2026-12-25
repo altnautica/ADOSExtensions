@@ -52,7 +52,7 @@ describe("FollowMeTab", () => {
           rangeSigmaM: 0.6,
           rangeCues: [{ kind: "ground", rangeM: 10.1, sigmaM: 0.7 }],
           aglM: 4.1,
-          aglSource: "rng",
+          aglSource: "rangefinder",
           reacquireRemainingS: 18.4,
           searchBudgetS: 25,
           searchStep: 1,
@@ -316,6 +316,46 @@ describe("FollowMeTab", () => {
     expect(screen.getByTestId("fm-commanding").textContent).toBe("No");
     expect(screen.getByTestId("fm-fc-armed").textContent).toBe("Yes");
     expect(screen.getByTestId("fm-fc-guided").textContent).toBe("No");
+  });
+
+  it("gives the pilot's own reason for a refusal, and the code of one it has no words for", () => {
+    const h = harnessCtx();
+    const held = { ...commandingFollow, commanding: false, holdReason: "goal-refused" as const };
+    const { rerender } = render(
+      <FollowMeTab ctx={h.ctx} followOverride={{ ...held, refusal: "no_obstacle_data" }} />,
+    );
+    expect(screen.getByTestId("fm-hold-reason").textContent).toMatch(/^No obstacle sensor data/);
+    rerender(<FollowMeTab ctx={h.ctx} followOverride={{ ...held, refusal: "something_new" }} />);
+    expect(screen.getByTestId("fm-hold-reason").textContent).toBe("The pilot refused: something_new");
+  });
+
+  it("says a camera with no geometry is not calibrated, and how fast a subject may be", () => {
+    const h = harnessCtx();
+    render(
+      <FollowMeTab
+        ctx={h.ctx}
+        followOverride={{ ...commandingFollow, cameraHfovDeg: null, cameraMountPitchDeg: null, cameraGeometrySource: null }}
+      />,
+    );
+    expect(screen.getByTestId("fm-camera-geometry").textContent).toBe("Not calibrated");
+    expect(screen.getByTestId("fm-tuned-speed").textContent).toContain("5 m/s");
+  });
+
+  it("names the likely match while the follow waits for the operator to confirm it", () => {
+    const h = harnessCtx();
+    render(
+      <FollowMeTab
+        ctx={h.ctx}
+        followOverride={{
+          ...commandingFollow,
+          commanding: false,
+          phase: "holding-await-operator",
+          holdReason: "confirm-subject",
+          candidateTrackId: 21,
+        }}
+      />,
+    );
+    expect(screen.getByTestId("fm-prompt-body").textContent).toContain("#21");
   });
 
   it("names the gate that is holding instead of only saying not commanding", () => {
