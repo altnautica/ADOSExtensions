@@ -3,6 +3,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use ados_capture_contract::Rig;
+#[cfg(unix)]
 use ados_mapping_protocol::capture::VioHealth;
 use serde_json::json;
 

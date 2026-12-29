@@ -2,9 +2,7 @@
 
 ## 0.8.0
 
-This version still has to be confirmed on a real pod before it is released.
-
-- Real pods are recognised. The pod names its model as text, and the text was
+- The pod's model is recognised. The pod names its model as text, and the text was
   read as a number, so every pod came up as "Unknown SIYI pod" with its
   controls hidden. The ZT6 has its right code (83).
 - One press of Photo takes one photo, and one press of Record toggles once.

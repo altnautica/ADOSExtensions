@@ -4,13 +4,12 @@ All notable changes to ADOS Follow-Me are documented here. The format
 follows [Keep a Changelog](https://keepachangelog.com/) and the project
 uses independent semantic versioning per extension.
 
-## [Unreleased]
+## [0.9.0] - 2026-12-29
 
 ### Changed
 
 - The follow flies on the pilot's height above ground instead of working out its own. When the downward rangefinder drops out, the pilot holds the ground level it last read, so the drone keeps its height over ground that is higher than the take-off point instead of descending toward it. The report names the source: rangefinder, last ground reading, or above the take-off point. Needs agent 0.129.0 or later.
 - With no height above ground from the pilot the follow holds and says so ("Height above ground unknown").
-
 - The camera's pose comes from the agent with every frame: where it pointed, whether a stabilised gimbal carries it, and its field of view after zoom. A gimbal or a zoomed lens no longer puts the subject at the wrong distance. The follow points a gimbal only while the gimbal reports its angle.
 - A camera without a field of view and a mount pitch, in the camera roster or in the settings, is not calibrated: the follow says so and does not fly. It used to assume an 87° camera 15° below the nose.
 - The follow takes the drone only on a lens known to be zoomed out.

@@ -2,7 +2,7 @@
 
 All notable changes to the Reconstruct extension.
 
-## [Unreleased]
+## [1.2.0] - 2026-12-29
 
 ### Changed
 
