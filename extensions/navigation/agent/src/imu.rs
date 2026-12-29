@@ -148,7 +148,7 @@ impl ImuBuffer {
     /// measurable interval apart.
     pub fn rate_hz(&self) -> Option<f32> {
         let mean = self.inner.lock().expect("imu buffer lock").mean_dt_s?;
-        (mean > 0.0).then(|| 1.0 / mean)
+        (mean > 0.0).then_some(1.0 / mean)
     }
 }
 

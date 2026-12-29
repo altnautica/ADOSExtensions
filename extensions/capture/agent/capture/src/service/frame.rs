@@ -192,7 +192,7 @@ impl Engine {
                 (c.fx, c.width)
             }
         };
-        (width > 0 && fx > 0.0).then(|| quality::Optics {
+        (width > 0 && fx > 0.0).then_some(quality::Optics {
             fx_px: fx * f.width as f64 / width as f64,
             exposure_s,
         })

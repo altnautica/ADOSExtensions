@@ -57,7 +57,7 @@ dependencies = [
 
 [[package]]
 name = "ados-config"
-version = "0.129.0"
+version = "0.129.1"
 dependencies = [
  "ados-macpin",
  "ados-protocol",
@@ -191,7 +191,7 @@ dependencies = [
 
 [[package]]
 name = "ados-proc"
-version = "0.129.0"
+version = "0.129.1"
 dependencies = [
  "nix 0.29.0",
  "tokio",
@@ -201,7 +201,7 @@ dependencies = [
 
 [[package]]
 name = "ados-protocol"
-version = "0.129.0"
+version = "0.129.1"
 dependencies = [
  "base64 0.23.1",
  "blake2",
@@ -245,7 +245,7 @@ dependencies = [
 
 [[package]]
 name = "ados-sdk"
-version = "0.129.0"
+version = "0.129.1"
 dependencies = [
  "ados-protocol",
  "async-trait",
@@ -262,7 +262,7 @@ dependencies = [
 
 [[package]]
 name = "ados-sensorbus"
-version = "0.129.0"
+version = "0.129.1"
 dependencies = [
  "ados-protocol",
  "bytes",
@@ -282,7 +282,7 @@ dependencies = [
 
 [[package]]
 name = "ados-service"
-version = "0.129.0"
+version = "0.129.1"
 dependencies = [
  "ados-protocol",
  "anyhow",
@@ -294,7 +294,7 @@ dependencies = [
 
 [[package]]
 name = "ados-time"
-version = "0.129.0"
+version = "0.129.1"
 dependencies = [
  "ados-config",
  "ados-protocol",
@@ -304,14 +304,14 @@ dependencies = [
 
 [[package]]
 name = "ados-vision"
-version = "0.129.0"
+version = "0.129.1"
 dependencies = [
  "ados-protocol",
 ]
 
 [[package]]
 name = "ados-vision-engine"
-version = "0.129.0"
+version = "0.129.1"
 dependencies = [
  "ados-config",
  "ados-proc",

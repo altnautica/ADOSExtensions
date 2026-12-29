@@ -320,7 +320,7 @@ impl QualityMonitor {
         } else {
             Level::Ok
         };
-        let clock_v = (c.sigma_ns >= 0).then(|| c.sigma_ns as f64 / 1e6);
+        let clock_v = (c.sigma_ns >= 0).then_some(c.sigma_ns as f64 / 1e6);
         let chip = |id: &str, level: Level, value: Option<f64>| HealthView {
             id: id.to_string(),
             level: level.as_str().to_string(),

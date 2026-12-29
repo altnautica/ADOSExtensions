@@ -35,7 +35,9 @@ use tokio::process::Command;
 use tokio::sync::mpsc;
 
 use super::setup::{ensure_env, SetupError};
+#[cfg(unix)]
 use super::wire::set_world;
+#[cfg(unix)]
 use super::world::WorldPoses;
 use super::{Launcher, LidarCounters};
 use ados_mapping_pose::fc_ekf::FcEkfPose;
