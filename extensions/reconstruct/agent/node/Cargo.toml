@@ -22,6 +22,8 @@ name = "reconstruct-node"
 path = "src/main.rs"
 
 [dependencies]
+# The RTSP read key a stream's source is opened with.
+ados-protocol = { workspace = true }
 ados-mapping-protocol = { workspace = true }
 ados-livemap = { workspace = true }
 ados-capture-contract = { workspace = true }
@@ -83,8 +85,8 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Threading",
 ] }
 
-# The plugin host, the agent wire and the capture transport are unix-only (they
-# speak unix sockets); a Windows build is the standalone reconstruction node.
+# The plugin host and the capture transport are unix-only (they speak unix
+# sockets); a Windows build is the standalone reconstruction node.
 [target.'cfg(unix)'.dependencies]
 # The node event receiver, the reconstruction WebSocket fan-out, the compute-node
 # service type and TXT record, and the compute client the offload tests drive.
